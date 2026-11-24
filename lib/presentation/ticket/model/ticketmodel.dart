@@ -10,6 +10,7 @@ class TicketModel {
   final String assignedDeptName;
   final String createdByName;
   final String createdByDeptCode;
+  final String createdByDeptName;
   final int createdByDeptId;
   final int createdById;
   final int? assignedToId;
@@ -63,6 +64,7 @@ class TicketModel {
     required this.assignedDeptName,
     required this.createdByName,
     required this.createdByDeptCode,
+    this.createdByDeptName = '',
     required this.createdByDeptId,
     required this.createdById,
     this.assignedToId,
@@ -120,6 +122,7 @@ class TicketModel {
         ? (j['created_by_dept'] as num).toInt()
         : (int.tryParse(j['created_by_dept']?.toString() ?? '0') ?? 0),
     createdByDeptCode: j['created_by_dept_code'] ?? '',
+    createdByDeptName: j['created_by_dept_name'] ?? '',
     assignedToId: (j['assigned_to_id'] is num)
         ? (j['assigned_to_id'] as num).toInt()
         : int.tryParse(j['assigned_to_id']?.toString() ?? ''),
@@ -201,6 +204,7 @@ class TicketModel {
         assignedDeptName: assignedDeptName,
         createdByName: createdByName,
         createdByDeptCode: createdByDeptCode,
+        createdByDeptName: createdByDeptName,
         createdByDeptId: createdByDeptId,
         createdById: createdById,
         assignedToId: assignedToId,
@@ -585,4 +589,85 @@ class EmployeeModel {
     reportsTo: j['reports_to'],
     reportsToName: j['reports_to_name'],
   );
+}
+
+/// One sender-department row in the All Department Tickets summary.
+class DepartmentTicketCount {
+  final int id;
+  final String code;
+  final String name;
+  final int total;
+  final int open;
+  final int inProgress;
+  final int closed;
+  final int urgent;
+  final int overdue;
+
+  const DepartmentTicketCount({
+    required this.id,
+    required this.code,
+    required this.name,
+    required this.total,
+    required this.open,
+    required this.inProgress,
+    required this.closed,
+    required this.urgent,
+    required this.overdue,
+  });
+
+  factory DepartmentTicketCount.fromJson(Map<String, dynamic> j) =>
+      DepartmentTicketCount(
+        id: int.tryParse(j['id'].toString()) ?? 0,
+        code: j['code']?.toString() ?? '',
+        name: j['name']?.toString() ?? 'Unknown department',
+        total: int.tryParse(j['total'].toString()) ?? 0,
+        open: int.tryParse(j['open'].toString()) ?? 0,
+        inProgress: int.tryParse(j['in_progress'].toString()) ?? 0,
+        closed: int.tryParse(j['closed'].toString()) ?? 0,
+        urgent: int.tryParse(j['urgent'].toString()) ?? 0,
+        overdue: int.tryParse(j['overdue'].toString()) ?? 0,
+      );
+}
+
+/// Filter-aware summary returned by GET tickets/insights.
+/// Totals are for the tickets the current user can see, across all pages.
+class TicketInsights {
+  final int total;
+  final int open;
+  final int inProgress;
+  final int closed;
+  final int urgent;
+  final int highPriority;
+  final int unassigned;
+  final int overdue;
+  final int departmentCount;
+  final List<DepartmentTicketCount> byDepartment;
+
+  const TicketInsights({
+    required this.total,
+    required this.open,
+    required this.inProgress,
+    required this.closed,
+    required this.urgent,
+    required this.highPriority,
+    required this.unassigned,
+    required this.overdue,
+    required this.departmentCount,
+    required this.byDepartment,
+  });
+
+  factory TicketInsights.fromJson(Map<String, dynamic> j) => TicketInsights(
+        total: int.tryParse(j['total'].toString()) ?? 0,
+        open: int.tryParse(j['open'].toString()) ?? 0,
+        inProgress: int.tryParse(j['in_progress'].toString()) ?? 0,
+        closed: int.tryParse(j['closed'].toString()) ?? 0,
+        urgent: int.tryParse(j['urgent'].toString()) ?? 0,
+        highPriority: int.tryParse(j['high_priority'].toString()) ?? 0,
+        unassigned: int.tryParse(j['unassigned'].toString()) ?? 0,
+        overdue: int.tryParse(j['overdue'].toString()) ?? 0,
+        departmentCount: int.tryParse(j['department_count'].toString()) ?? 0,
+        byDepartment: (j['by_department'] as List? ?? const [])
+            .map((e) => DepartmentTicketCount.fromJson(e as Map<String, dynamic>))
+            .toList(),
+      );
 }

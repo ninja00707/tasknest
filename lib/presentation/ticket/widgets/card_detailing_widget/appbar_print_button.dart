@@ -5,15 +5,21 @@ import 'package:tasknest/presentation/ticket/model/ticketmodel.dart';
 
 class PrintButton extends StatelessWidget {
   final TicketModel ticket;
-  final String userName;
 
-  const PrintButton({super.key, required this.ticket, required this.userName});
+  /// Name of the logged-in user who actually triggered the print.
+  final String printedByName;
+
+  const PrintButton({
+    super.key,
+    required this.ticket,
+    required this.printedByName,
+  });
 
   @override
   Widget build(BuildContext context) {
     return GestureDetector(
       onTap: () {
-        _printTicket(context, ticket, userName: userName);
+        _printTicket(context, ticket, printedByName: printedByName);
       },
       child: Container(
         width: 36,
@@ -32,8 +38,13 @@ class PrintButton extends StatelessWidget {
     );
   }
 
-  void _printTicket(BuildContext context, TicketModel t, {String? userName}) {
-    final htmlContent = _buildPrintHtml(t, userName: userName);
+  void _printTicket(BuildContext context, TicketModel t,
+      {required String printedByName}) {
+    final htmlContent = _buildPrintHtml(
+      t,
+      printedByName: printedByName,
+      createdByName: t.createdByName,
+    );
     final iframe = html.IFrameElement()
       ..style.position = 'fixed'
       ..style.left = '-9999px'
@@ -49,7 +60,11 @@ class PrintButton extends StatelessWidget {
     });
   }
 
-  String _buildPrintHtml(TicketModel t, {String? userName}) {
+  String _buildPrintHtml(
+    TicketModel t, {
+    required String printedByName,
+    required String createdByName,
+  }) {
     final dateStr = t.createdAt
         .toString()
         .substring(0, 19)
@@ -76,7 +91,10 @@ class PrintButton extends StatelessWidget {
     .section { margin-bottom: 24px; }
     .section h2 { font-size: 13px; font-weight: 700; color: #374151; margin-bottom: 8px; padding-bottom: 4px; border-bottom: 1px solid #E5E7EB; }
     .desc { font-size: 13px; line-height: 1.7; color: #4B5563; white-space: pre-wrap; }
-    .footer { text-align: center; margin-top: 30px; padding-top: 20px; border-top: 1px solid #E5E7EB; font-size: 10px; color: #D1D5DB; }
+    .footer { text-align: center; margin-top: 30px; padding-top: 16px; border-top: 1px solid #E5E7EB; font-size: 11px; color: #6B7280; line-height: 1.8; }
+    .footer .names { font-size: 12px; font-weight: 600; color: #374151; }
+    .footer .names b { color: #111827; font-weight: 800; }
+    .footer .meta { font-size: 10px; color: #9CA3AF; }
   </style>
 </head>
 <body>
@@ -96,7 +114,10 @@ class PrintButton extends StatelessWidget {
     <h2>DESCRIPTION</h2>
     <div class="desc">${_e(t.description)}</div>
   </div>
-  <div class="footer">Printed by ${_e(userName ?? 'Unknown')} \u00b7 TaskNest \u00b7 $nowStr</div>
+  <div class="footer">
+    <div class="names">Printed by <b>${_e(printedByName.isEmpty ? 'Unknown' : printedByName)}</b> &nbsp;\u00b7&nbsp; Created by <b>${_e(createdByName.isEmpty ? 'Unknown' : createdByName)}</b></div>
+    <div class="meta">TaskNest \u00b7 $nowStr</div>
+  </div>
   <script>window.onload=function(){window.print()}</script>
 </body>
 </html>

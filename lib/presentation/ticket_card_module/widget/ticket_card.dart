@@ -300,6 +300,17 @@ class TicketCard extends StatelessWidget {
                               runSpacing: 4,
                               crossAxisAlignment: WrapCrossAlignment.center,
                               children: [
+                                if (t.createdByDeptCode.isNotEmpty)
+                                  Tooltip(
+                                    message: t.createdByDeptName.isNotEmpty
+                                        ? 'Sent by ${t.createdByDeptName}'
+                                        : 'Sent by ${t.createdByDeptCode}',
+                                    child: MetaChip(
+                                      icon: Icons.send_rounded,
+                                      iconColor: ThemeColors.unifiedAccent,
+                                      label: t.createdByDeptCode,
+                                    ),
+                                  ),
                                 MetaChip(
                                   icon: Icons.arrow_forward_rounded,
                                   iconColor: ThemeColors.unifiedSecondary,

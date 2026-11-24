@@ -5,12 +5,27 @@ import 'package:tasknest/presentation/ticket/model/ticketmodel.dart';
 abstract class TicketRepository {
   Future<DashboardStats> getStats();
 
+  Future<TicketInsights?> getTicketInsights({
+    String? status,
+    String? priority,
+    String? scope,
+    String? search,
+    int? departmentId,
+    String? createdFrom,
+    String? createdTo,
+    bool overdueOnly = false,
+  });
+
   Future<({List<TicketModel> tickets, int total, int page, int totalPages})> getTickets({
     String? status,
     String? priority,
     int page = 1,
     String? scope,
     String? search,
+    int? departmentId,
+    String? createdFrom,
+    String? createdTo,
+    bool overdueOnly = false,
   });
 
   Future<({List<TicketModel> tickets, int total, int page, int totalPages})> filterTickets({
@@ -19,6 +34,10 @@ abstract class TicketRepository {
     String? search,
     bool? teamOnly,
     int page = 1,
+    int? departmentId,
+    String? createdFrom,
+    String? createdTo,
+    bool overdueOnly = false,
   });
 
   Future<TicketModel> getTicket(int id);

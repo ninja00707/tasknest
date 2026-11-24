@@ -29,6 +29,13 @@ class DashboardLoaded extends DashboardState {
   final String? filterStatus;
   final String? filterPriority;
   final bool filterTeam;
+  final int? filterDepartmentId;
+  final String? filterCreatedFrom;
+  final String? filterCreatedTo;
+  final bool filterOverdueOnly;
+  final String? filterSearch;
+  final TicketInsights? insights;
+  final bool insightsLoading;
   final int selectedIndex;
   final int unreadNotificationCount;
   final int currentPage;
@@ -71,6 +78,13 @@ class DashboardLoaded extends DashboardState {
     this.filterStatus,
     this.filterPriority,
     this.filterTeam = false,
+    this.filterDepartmentId,
+    this.filterCreatedFrom,
+    this.filterCreatedTo,
+    this.filterOverdueOnly = false,
+    this.filterSearch,
+    this.insights,
+    this.insightsLoading = false,
     this.selectedIndex = 0,
     this.unreadNotificationCount = 0,
     this.currentPage = 1,
@@ -112,7 +126,14 @@ class DashboardLoaded extends DashboardState {
           .toList();
     }
 
-    hasActiveFilters = filterStatus != null || filterPriority != null;
+    final search = filterSearch;
+    hasActiveFilters = filterStatus != null ||
+        filterPriority != null ||
+        filterDepartmentId != null ||
+        filterCreatedFrom != null ||
+        filterCreatedTo != null ||
+        filterOverdueOnly ||
+        (search != null && search.isNotEmpty);
 
     openCount = tickets.where((t) => t.status == 'open').length;
     inProgressCount = tickets.where((t) => t.status == 'in_progress').length;
@@ -150,6 +171,13 @@ class DashboardLoaded extends DashboardState {
     Object? filterStatus = _sentinel,
     Object? filterPriority = _sentinel,
     bool? filterTeam,
+    Object? filterDepartmentId = _sentinel,
+    Object? filterCreatedFrom = _sentinel,
+    Object? filterCreatedTo = _sentinel,
+    bool? filterOverdueOnly,
+    Object? filterSearch = _sentinel,
+    Object? insights = _sentinel,
+    bool? insightsLoading,
     int? selectedIndex,
     int? unreadNotificationCount,
     int? currentPage,
@@ -178,6 +206,23 @@ class DashboardLoaded extends DashboardState {
           ? this.filterPriority
           : filterPriority as String?,
       filterTeam: filterTeam ?? this.filterTeam,
+      filterDepartmentId: identical(filterDepartmentId, _sentinel)
+          ? this.filterDepartmentId
+          : filterDepartmentId as int?,
+      filterCreatedFrom: identical(filterCreatedFrom, _sentinel)
+          ? this.filterCreatedFrom
+          : filterCreatedFrom as String?,
+      filterCreatedTo: identical(filterCreatedTo, _sentinel)
+          ? this.filterCreatedTo
+          : filterCreatedTo as String?,
+      filterOverdueOnly: filterOverdueOnly ?? this.filterOverdueOnly,
+      filterSearch: identical(filterSearch, _sentinel)
+          ? this.filterSearch
+          : filterSearch as String?,
+      insights: identical(insights, _sentinel)
+          ? this.insights
+          : insights as TicketInsights?,
+      insightsLoading: insightsLoading ?? this.insightsLoading,
       selectedIndex: selectedIndex ?? this.selectedIndex,
       unreadNotificationCount:
           unreadNotificationCount ?? this.unreadNotificationCount,
@@ -207,6 +252,13 @@ class DashboardLoaded extends DashboardState {
     filterStatus,
     filterPriority,
     filterTeam,
+    filterDepartmentId,
+    filterCreatedFrom,
+    filterCreatedTo,
+    filterOverdueOnly,
+    filterSearch,
+    insights,
+    insightsLoading,
     selectedIndex,
     unreadNotificationCount,
     currentPage,

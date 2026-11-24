@@ -321,7 +321,7 @@ class _CoverBand extends StatelessWidget {
               fallbackName: t.assignedToName ?? '',
             ),
             const SizedBox(width: 14),
-            PrintButton(ticket: t, userName: t.createdByName),
+            PrintButton(ticket: t, printedByName: user!.name),
             const SizedBox(width: 8),
             _OverflowMenu(
               ticket: t,

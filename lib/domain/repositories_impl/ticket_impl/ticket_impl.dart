@@ -21,12 +21,38 @@ class TicketRepositoryImpl implements TicketRepository {
   Future<DashboardStats> getStats() => _ticketDs.getStats();
 
   @override
+  Future<TicketInsights?> getTicketInsights({
+    String? status,
+    String? priority,
+    String? scope,
+    String? search,
+    int? departmentId,
+    String? createdFrom,
+    String? createdTo,
+    bool overdueOnly = false,
+  }) =>
+      _ticketDs.getTicketInsights(
+        status: status,
+        priority: priority,
+        scope: scope,
+        search: search,
+        departmentId: departmentId,
+        createdFrom: createdFrom,
+        createdTo: createdTo,
+        overdueOnly: overdueOnly,
+      );
+
+  @override
   Future<({List<TicketModel> tickets, int total, int page, int totalPages})> getTickets({
     String? status,
     String? priority,
     int page = 1,
     String? scope,
     String? search,
+    int? departmentId,
+    String? createdFrom,
+    String? createdTo,
+    bool overdueOnly = false,
   }) =>
       _ticketDs.getTickets(
         status: status,
@@ -34,6 +60,10 @@ class TicketRepositoryImpl implements TicketRepository {
         page: page,
         scope: scope,
         search: search,
+        departmentId: departmentId,
+        createdFrom: createdFrom,
+        createdTo: createdTo,
+        overdueOnly: overdueOnly,
       );
 
   @override
@@ -43,6 +73,10 @@ class TicketRepositoryImpl implements TicketRepository {
     String? search,
     bool? teamOnly,
     int page = 1,
+    int? departmentId,
+    String? createdFrom,
+    String? createdTo,
+    bool overdueOnly = false,
   }) =>
       _ticketDs.filterTickets(
         status: status,
@@ -50,6 +84,10 @@ class TicketRepositoryImpl implements TicketRepository {
         search: search,
         teamOnly: teamOnly,
         page: page,
+        departmentId: departmentId,
+        createdFrom: createdFrom,
+        createdTo: createdTo,
+        overdueOnly: overdueOnly,
       );
 
   @override

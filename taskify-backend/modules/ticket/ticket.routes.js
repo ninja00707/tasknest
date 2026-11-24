@@ -12,6 +12,9 @@ router.get('/analytics/organization', isCeo, controller.getOrganizationAnalytics
 router.get('/analytics/department/:departmentId', isManager, controller.getDepartmentAnalytics);
 
 // ── Stats & Departments ───────────────────────────────────────
+// Available to every authenticated user; data is scoped to the caller's
+// visible tickets (same predicate as GET /tickets).
+router.get('/insights', controller.getTicketInsights);
 router.get('/stats', controller.getStats);
 router.get('/departments', controller.getDepartments);
 router.get('/employees', isManager, controller.getEmployees);

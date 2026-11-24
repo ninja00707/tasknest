@@ -216,20 +216,19 @@ class TicketRepository {
     return result.rows.length > 0;
   }
 
-  // ── Get tickets visible to this user based on role ────────────────────────
-  async getVisibleTickets(user, filters = {}) {
-    const { status, priority, page = 1, limit = 15, scope, search, cursor, cursorId } = filters;
-    const effectiveLimit = search ? 100 : Number(limit);
-    const offset = (Number(page) - 1) * effectiveLimit;
-    const useCursor = cursor && cursorId;
+  // ── Shared visibility / filter predicate ─────────────────────────────────
+  // Used by both the ticket list and the department insights endpoint so the
+  // summary numbers always describe exactly the tickets the user can see.
+  _buildVisibilityWhere(user, filters = {}) {
+    const {
+      status, priority, scope, search,
+      departmentId, createdFrom, createdTo, overdueOnly,
+    } = filters;
     const params = [];
     let whereClause = 'WHERE t.parent_ticket_id IS NULL AND t.project_id IS NULL';
-
-    // ── Role/scope visibility + company isolation (pre-materialized CTEs) ──
-    let extraCTEs = [];
+    const extraCTEs = [];
 
     if (scope === 'team') {
-      // "My Team" — tickets where creator or assignee is a DIRECT report
       params.push(user.id);
       const userIdParam = `$${params.length}`;
       whereClause += ` AND (
@@ -239,7 +238,6 @@ class TicketRepository {
     } else if (user.role === 'ceo') {
       // CEO sees all top-level — only company isolation applies (added below)
     } else {
-      // Non-CEO: pre-compute visible roots via single walk-up instead of correlated CTE per row
       params.push(user.department_id);
       const deptParam = `$${params.length}`;
       extraCTEs.push(`user_visible_roots AS (
@@ -261,7 +259,6 @@ class TicketRepository {
     const seeAllIdx = `$${params.length - 1}`;
     const companyParam = `$${params.length}`;
     if (user.role === 'ceo') {
-      // CEO: only own-company departments OR shared-dept tickets created by own employees
       extraCTEs.push(`ceo_company_roots AS (
         WITH RECURSIVE walk_up AS (
           SELECT t.id, t.parent_ticket_id FROM tickets t
@@ -278,7 +275,6 @@ class TicketRepository {
       )`);
       whereClause += ` AND (${seeAllIdx} OR t.id IN (SELECT id FROM ceo_company_roots))`;
     } else {
-      // Non-CEO: own-company departments OR any shared department
       extraCTEs.push(`company_visible_roots AS (
         WITH RECURSIVE walk_up AS (
           SELECT t.id, t.parent_ticket_id FROM tickets t
@@ -306,6 +302,109 @@ class TicketRepository {
       const searchParam = `$${params.length}`;
       whereClause += ` AND (t.ticket_number::text ILIKE ${searchParam} OR t.title ILIKE ${searchParam} OR t.description ILIKE ${searchParam})`;
     }
+
+    // Sender department — "which department sent this ticket?"
+    if (departmentId != null && departmentId !== '' && departmentId !== 'all') {
+      params.push(Number(departmentId));
+      whereClause += ` AND t.created_by_dept = $${params.length}`;
+    }
+    if (createdFrom) {
+      params.push(createdFrom);
+      whereClause += ` AND t.created_at >= $${params.length}::date`;
+    }
+    if (createdTo) {
+      params.push(createdTo);
+      whereClause += ` AND t.created_at < ($${params.length}::date + 1)`;
+    }
+    if (overdueOnly === true || overdueOnly === 'true') {
+      whereClause += ` AND t.due_date < NOW() AND t.status <> 'closed'`;
+    }
+
+    return { whereClause, extraCTEs, params };
+  }
+
+  // ── Department insights (summary + per-sender-department breakdown) ───────
+  // No role guard in the service: every user gets numbers for the tickets
+  // they are allowed to see, using the exact same filter predicate as the list.
+  async getTicketInsights(user, filters = {}) {
+    const { whereClause, extraCTEs, params } = this._buildVisibilityWhere(user, filters);
+    const extraCTESQL = extraCTEs.length ? extraCTEs.join(',\n        ') + ',\n        ' : '';
+    const visibleCTE = `
+      WITH RECURSIVE
+      ${extraCTESQL}visible_tickets AS (
+        SELECT t.id, t.status, t.priority, t.created_by_dept, t.assigned_to_id,
+               t.created_at, t.due_date, t.closed_at,
+               d.id AS sender_dept_id, d.code AS sender_dept_code, d.name AS sender_dept_name
+        FROM tickets t
+        LEFT JOIN departments d ON d.id = t.created_by_dept
+        ${whereClause}
+      )`;
+
+    const [summaryRes, deptRes] = await Promise.all([
+      pool.query(`${visibleCTE}
+        SELECT
+          COUNT(*)::int                                                    AS total,
+          COUNT(*) FILTER (WHERE status = 'open')::int                    AS open,
+          COUNT(*) FILTER (WHERE status = 'in_progress')::int             AS in_progress,
+          COUNT(*) FILTER (WHERE status = 'closed')::int                  AS closed,
+          COUNT(*) FILTER (WHERE priority = 'urgent')::int                AS urgent,
+          COUNT(*) FILTER (WHERE priority = 'high')::int                  AS high_priority,
+          COUNT(*) FILTER (WHERE assigned_to_id IS NULL)::int             AS unassigned,
+          COUNT(*) FILTER (WHERE due_date < NOW() AND status <> 'closed')::int AS overdue,
+          COUNT(DISTINCT sender_dept_id)::int                             AS department_count
+        FROM visible_tickets`, params),
+      pool.query(`${visibleCTE}
+        SELECT
+          sender_dept_id   AS id,
+          sender_dept_code AS code,
+          sender_dept_name AS name,
+          COUNT(*)::int                                        AS total,
+          COUNT(*) FILTER (WHERE status = 'open')::int         AS open,
+          COUNT(*) FILTER (WHERE status = 'in_progress')::int  AS in_progress,
+          COUNT(*) FILTER (WHERE status = 'closed')::int       AS closed,
+          COUNT(*) FILTER (WHERE priority = 'urgent')::int     AS urgent,
+          COUNT(*) FILTER (WHERE due_date < NOW() AND status <> 'closed')::int AS overdue
+        FROM visible_tickets
+        WHERE sender_dept_id IS NOT NULL
+        GROUP BY sender_dept_id, sender_dept_code, sender_dept_name
+        ORDER BY total DESC, name ASC
+        LIMIT 8`, params),
+    ]);
+
+    const s = summaryRes.rows[0] || {};
+    const num = (v) => Number(v || 0);
+    return {
+      total: num(s.total),
+      open: num(s.open),
+      in_progress: num(s.in_progress),
+      closed: num(s.closed),
+      urgent: num(s.urgent),
+      high_priority: num(s.high_priority),
+      unassigned: num(s.unassigned),
+      overdue: num(s.overdue),
+      department_count: num(s.department_count),
+      by_department: deptRes.rows.map((r) => ({
+        id: num(r.id),
+        code: r.code || '',
+        name: r.name || 'Unknown department',
+        total: num(r.total),
+        open: num(r.open),
+        in_progress: num(r.in_progress),
+        closed: num(r.closed),
+        urgent: num(r.urgent),
+        overdue: num(r.overdue),
+      })),
+    };
+  }
+
+  // ── Get tickets visible to this user based on role ────────────────────────
+  async getVisibleTickets(user, filters = {}) {
+    const { page = 1, limit = 15, search, cursor, cursorId } = filters;
+    const effectiveLimit = search ? 100 : Number(limit);
+    const offset = (Number(page) - 1) * effectiveLimit;
+    const useCursor = cursor && cursorId;
+
+    const { whereClause, extraCTEs, params } = this._buildVisibilityWhere(user, filters);
 
     if (useCursor) {
       params.push(cursor, cursorId);
@@ -435,7 +534,9 @@ class TicketRepository {
     const result = await pool.query(query, params);
     const total = result.rows.length > 0 ? Number(result.rows[0].total_count) : 0;
     const tickets = await this.enrichTicketsWithChildData(result.rows);
-    return { tickets, total };
+    // Return the limit actually used so the controller can compute totalPages
+    // from the same value. (Search requests are widened to 100 above.)
+    return { tickets, total, limit: effectiveLimit };
   }
 
   async enrichTicketsWithChildData(tickets) {

@@ -26,6 +26,7 @@ class DashboardBloc extends Bloc<DashboardEvent, DashboardState> {
     on<LoadDashboard>(_onLoad);
     on<FilterTickets>(_onFilter);
     on<LoadMoreTickets>(_onLoadMore);
+    on<RefreshTicketInsights>(_onRefreshInsights);
     on<UpdateNotificationCount>(_onUpdateNotificationCount);
     on<LoadTicketDetail>(_onLoadTicketDetail);
     on<ClearTicketDetail>(_onClearTicketDetail);
@@ -343,6 +344,54 @@ class DashboardBloc extends Bloc<DashboardEvent, DashboardState> {
     return errorMessage;
   }
 
+  // ── Department insights (summary) ─────────────────────────────
+  Future<TicketInsights?> _fetchInsights({
+    String? status,
+    String? priority,
+    String? search,
+    bool? teamOnly,
+    int? departmentId,
+    String? createdFrom,
+    String? createdTo,
+    bool overdueOnly = false,
+  }) async {
+    try {
+      return await _dataSource.getTicketInsights(
+        status: status,
+        priority: priority,
+        scope: teamOnly == true ? 'team' : null,
+        search: search,
+        departmentId: departmentId,
+        createdFrom: createdFrom,
+        createdTo: createdTo,
+        overdueOnly: overdueOnly,
+      );
+    } catch (_) {
+      // The summary is additive — never break the ticket list because of it.
+      return null;
+    }
+  }
+
+  Future<void> _onRefreshInsights(
+    RefreshTicketInsights event,
+    Emitter<DashboardState> emit,
+  ) async {
+    final prev = _getLoadedStateOrNull();
+    if (prev == null) return;
+    emit(prev.copyWith(insightsLoading: true));
+    final insights = await _fetchInsights(
+      status: prev.filterStatus,
+      priority: prev.filterPriority,
+      search: prev.filterSearch,
+      teamOnly: prev.filterTeam,
+      departmentId: prev.filterDepartmentId,
+      createdFrom: prev.filterCreatedFrom,
+      createdTo: prev.filterCreatedTo,
+      overdueOnly: prev.filterOverdueOnly,
+    );
+    emit(prev.copyWith(insights: insights, insightsLoading: false));
+  }
+
   // ── Load ──────────────────────────────────────────────────────
   Future<void> _onLoad(
     LoadDashboard event,
@@ -363,6 +412,7 @@ class DashboardBloc extends Bloc<DashboardEvent, DashboardState> {
       final statsF = _dataSource.getStats();
       final ticketsF = _dataSource.getTickets(page: event.page);
       final notifF = _dataSource.getUnreadCount();
+      final insightsF = _fetchInsights();
 
       final currentDepts = prev?.departments ?? <DepartmentModel>[];
       final deptF = currentDepts.isEmpty ? _dataSource.getDepartments() : null;
@@ -377,7 +427,7 @@ class DashboardBloc extends Bloc<DashboardEvent, DashboardState> {
       final currentSent = prev?.sentTickets ?? <TicketModel>[];
       final sentF = currentSent.isEmpty ? _dataSource.getSentTickets() : null;
 
-      await Future.wait([statsF, ticketsF, notifF, ?deptF, ?empF, ?sentF]);
+      await Future.wait([statsF, ticketsF, notifF, insightsF, ?deptF, ?empF, ?sentF]);
 
       final stats = await statsF;
       final ticketResult = await ticketsF;
@@ -385,6 +435,7 @@ class DashboardBloc extends Bloc<DashboardEvent, DashboardState> {
       final currentPage = ticketResult.page;
       final totalPages = ticketResult.totalPages;
       final notifCount = await notifF;
+      final insights = await insightsF;
       final departments = deptF != null ? await deptF : currentDepts;
       final employees = empF != null ? await empF : currentEmployees;
       final sentTickets = sentF != null ? await sentF : currentSent;
@@ -432,6 +483,7 @@ class DashboardBloc extends Bloc<DashboardEvent, DashboardState> {
           currentPage: currentPage,
           totalPages: totalPages,
           unreadNotificationCount: notifCount,
+          insights: insights,
           shouldShowUpdateDialog: shouldShowUpdate,
           departmentName: departmentName,
           roleName: roleName,
@@ -451,25 +503,71 @@ class DashboardBloc extends Bloc<DashboardEvent, DashboardState> {
     Emitter<DashboardState> emit,
   ) async {
     final prev = _getLoadedState();
+
+    // `null` means "keep the current value". Use a clear* flag for a real reset.
+    final clear = event.clearFilters;
+    final status =
+        (clear || event.clearStatus) ? null : (event.status ?? prev.filterStatus);
+    final priority = (clear || event.clearPriority)
+        ? null
+        : (event.priority ?? prev.filterPriority);
+    final teamOnly = clear ? false : (event.teamOnly ?? prev.filterTeam);
+    final departmentId = (clear || event.clearDepartment)
+        ? null
+        : (event.departmentId ?? prev.filterDepartmentId);
+    final createdFrom = (clear || event.clearDateRange)
+        ? null
+        : (event.createdFrom ?? prev.filterCreatedFrom);
+    final createdTo = (clear || event.clearDateRange)
+        ? null
+        : (event.createdTo ?? prev.filterCreatedTo);
+    final overdueOnly = (clear || event.clearOverdue)
+        ? false
+        : (event.overdueOnly ?? prev.filterOverdueOnly);
+    final search = clear ? null : (event.search ?? prev.filterSearch);
+
+    emit(prev.copyWith(insightsLoading: true));
     try {
       final result = await _dataSource.filterTickets(
-        status: event.status,
-        priority: event.priority,
-        search: event.search,
-        teamOnly: event.teamOnly,
+        status: status,
+        priority: priority,
+        search: search,
+        teamOnly: teamOnly,
+        departmentId: departmentId,
+        createdFrom: createdFrom,
+        createdTo: createdTo,
+        overdueOnly: overdueOnly,
         page: event.page,
+      );
+      final insights = await _fetchInsights(
+        status: status,
+        priority: priority,
+        search: search,
+        teamOnly: teamOnly,
+        departmentId: departmentId,
+        createdFrom: createdFrom,
+        createdTo: createdTo,
+        overdueOnly: overdueOnly,
       );
       emit(
         prev.copyWith(
           tickets: result.tickets,
           currentPage: result.page,
           totalPages: result.totalPages,
-          filterStatus: event.status ?? prev.filterStatus,
-          filterPriority: event.priority ?? prev.filterPriority,
-          filterTeam: event.teamOnly ?? prev.filterTeam,
+          filterStatus: status,
+          filterPriority: priority,
+          filterTeam: teamOnly,
+          filterDepartmentId: departmentId,
+          filterCreatedFrom: createdFrom,
+          filterCreatedTo: createdTo,
+          filterOverdueOnly: overdueOnly,
+          filterSearch: search,
+          insights: insights,
+          insightsLoading: false,
         ),
       );
     } catch (e) {
+      emit(prev.copyWith(insightsLoading: false));
       emit(DashboardError(_getFriendlyErrorMessage(e)));
     }
   }
@@ -489,7 +587,12 @@ class DashboardBloc extends Bloc<DashboardEvent, DashboardState> {
       final result = await _dataSource.filterTickets(
         status: prev.filterStatus,
         priority: prev.filterPriority,
+        search: prev.filterSearch,
         teamOnly: prev.filterTeam,
+        departmentId: prev.filterDepartmentId,
+        createdFrom: prev.filterCreatedFrom,
+        createdTo: prev.filterCreatedTo,
+        overdueOnly: prev.filterOverdueOnly,
         page: prev.currentPage + 1,
       );
       emit(

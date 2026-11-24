@@ -15,7 +15,7 @@ class ScrollToLoadMore extends StatelessWidget {
         if (notification is ScrollUpdateNotification) {
           final metrics = notification.metrics;
           if (metrics.maxScrollExtent > 0 &&
-              metrics.pixels >= metrics.maxScrollExtent) {
+              metrics.pixels >= metrics.maxScrollExtent - 200) {
             final bloc = context.read<DashboardBloc>();
             final state = bloc.state;
             DashboardLoaded? loaded;

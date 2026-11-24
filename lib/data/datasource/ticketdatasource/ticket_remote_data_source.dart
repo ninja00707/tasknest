@@ -3,6 +3,13 @@ import 'package:tasknest/presentation/disputes/models/dispute_model.dart';
 import 'package:tasknest/presentation/ticket/model/ticketmodel.dart';
 import 'package:injectable/injectable.dart';
 
+/// Number of tickets fetched per page.
+///
+/// Kept deliberately small: the board loads the next page only when the user
+/// scrolls near the end of the loaded cards. This keeps memory and response
+/// sizes bounded even when an account can see tens of thousands of tickets.
+const int kTicketPageSize = 100;
+
 @lazySingleton
 class TicketRemoteDataSource {
   final ApiClient _api;
@@ -13,29 +20,106 @@ class TicketRemoteDataSource {
     return DashboardStats.fromJson(res['data']);
   }
 
+  /// Query params shared by the ticket list and the insights endpoint so both
+  /// always describe the same slice of tickets.
+  Map<String, String> _ticketQuery({
+    String? status,
+    String? priority,
+    String? scope,
+    String? search,
+    int? departmentId,
+    String? createdFrom,
+    String? createdTo,
+    bool overdueOnly = false,
+    int page = 1,
+  }) =>
+      <String, String>{
+        'status': ?status,
+        'priority': ?priority,
+        'scope': ?scope,
+        if (search != null && search.isNotEmpty) 'search': search,
+        if (departmentId != null) 'departmentId': departmentId.toString(),
+        if (createdFrom != null && createdFrom.isNotEmpty) 'createdFrom': createdFrom,
+        if (createdTo != null && createdTo.isNotEmpty) 'createdTo': createdTo,
+        if (overdueOnly) 'overdueOnly': 'true',
+        'page': page.toString(),
+        'limit': kTicketPageSize.toString(),
+      };
+
+  /// Filter-aware totals by sender department. Fails softly: if an older
+  /// backend does not have this endpoint the caller simply shows no summary.
+  Future<TicketInsights?> getTicketInsights({
+    String? status,
+    String? priority,
+    String? scope,
+    String? search,
+    int? departmentId,
+    String? createdFrom,
+    String? createdTo,
+    bool overdueOnly = false,
+  }) async {
+    try {
+      final res = await _api.get(
+        'tickets/insights',
+        queryParams: _ticketQuery(
+          status: status,
+          priority: priority,
+          scope: scope,
+          search: search,
+          departmentId: departmentId,
+          createdFrom: createdFrom,
+          createdTo: createdTo,
+          overdueOnly: overdueOnly,
+        ),
+      );
+      final data = res['data'];
+      if (data is! Map<String, dynamic>) return null;
+      return TicketInsights.fromJson(data);
+    } catch (_) {
+      return null;
+    }
+  }
+
   Future<({List<TicketModel> tickets, int total, int page, int totalPages})> getTickets({
     String? status,
     String? priority,
     int page = 1,
     String? scope,
     String? search,
+    int? departmentId,
+    String? createdFrom,
+    String? createdTo,
+    bool overdueOnly = false,
   }) async {
-    final query = <String, String>{
-      'status': ?status,
-      'priority': ?priority,
-      'scope': ?scope,
-      if (search != null && search.isNotEmpty) 'search': search,
-      'page': page.toString(),
-      'limit': '10',
-    };
+    final query = _ticketQuery(
+      status: status,
+      priority: priority,
+      scope: scope,
+      search: search,
+      departmentId: departmentId,
+      createdFrom: createdFrom,
+      createdTo: createdTo,
+      overdueOnly: overdueOnly,
+      page: page,
+    );
     final res = await _api.get('tickets', queryParams: query);
+    return _parseTicketResult(res, fallbackPage: page);
+  }
+
+  /// Parses the shared `GET /tickets` response. Prefer the server-provided
+  /// `pagination.totalPages` so the client never disagrees with the backend
+  /// about page size (the backend may also override `limit` for searches).
+  ({List<TicketModel> tickets, int total, int page, int totalPages}) _parseTicketResult(
+    Map<String, dynamic> res, {
+    required int fallbackPage,
+  }) {
     final data = (res['data'] as List).map((e) => TicketModel.fromJson(e)).toList();
     final pagination = res['pagination'] as Map<String, dynamic>?;
-    final total = int.tryParse(pagination?['total']?.toString() ?? '') ?? 0;
-    final currentPage = int.tryParse(pagination?['page']?.toString() ?? '') ?? page;
-    final totalPages = total > 0
-        ? (total / 10).ceil()
-        : (data.length >= 10 ? page + 1 : page);
+    final total = int.tryParse(pagination?['total']?.toString() ?? '') ?? data.length;
+    final currentPage =
+        int.tryParse(pagination?['page']?.toString() ?? '') ?? fallbackPage;
+    final totalPages = int.tryParse(pagination?['totalPages']?.toString() ?? '') ??
+        (total > 0 ? (total / kTicketPageSize).ceil() : fallbackPage);
     return (tickets: data, total: total, page: currentPage, totalPages: totalPages);
   }
 
@@ -44,25 +128,25 @@ class TicketRemoteDataSource {
     String? priority,
     String? search,
     bool? teamOnly,
+    int? departmentId,
+    String? createdFrom,
+    String? createdTo,
+    bool overdueOnly = false,
     int page = 1,
   }) async {
-    final query = <String, String>{
-      'status': ?status,
-      'priority': ?priority,
-      if (search != null && search.isNotEmpty) 'search': search,
-      if (teamOnly == true) 'scope': 'team',
-      'page': page.toString(),
-      'limit': '10',
-    };
+    final query = _ticketQuery(
+      status: status,
+      priority: priority,
+      scope: teamOnly == true ? 'team' : null,
+      search: search,
+      departmentId: departmentId,
+      createdFrom: createdFrom,
+      createdTo: createdTo,
+      overdueOnly: overdueOnly,
+      page: page,
+    );
     final res = await _api.get('tickets', queryParams: query);
-    final data = (res['data'] as List).map((e) => TicketModel.fromJson(e)).toList();
-    final pagination = res['pagination'] as Map<String, dynamic>?;
-    final total = int.tryParse(pagination?['total']?.toString() ?? '') ?? 0;
-    final currentPage = int.tryParse(pagination?['page']?.toString() ?? '') ?? page;
-    final totalPages = total > 0
-        ? (total / 10).ceil()
-        : (data.length >= 10 ? page + 1 : page);
-    return (tickets: data, total: total, page: currentPage, totalPages: totalPages);
+    return _parseTicketResult(res, fallbackPage: page);
   }
 
   Future<TicketModel> getTicket(int id) async {

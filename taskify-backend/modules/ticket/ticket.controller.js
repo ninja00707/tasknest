@@ -28,15 +28,29 @@ class TicketController {
     }
   }
 
+  async getTicketInsights(req, res, next) {
+    try {
+      const insights = await ticketService.getTicketInsights(req.user, req.query);
+      res.json({ success: true, data: insights });
+    } catch (err) {
+      next(err);
+    }
+  }
+
   async getTickets(req, res, next) {
     try {
-      const { tickets, total } = await ticketService.getTickets(req.user, req.query);
+      const { tickets, total, limit } = await ticketService.getTickets(req.user, req.query);
       const page = Number(req.query.page) || 1;
-      const limit = Number(req.query.limit) || 15;
+      const effectiveLimit = Number(limit) || 15;
       res.json({
         success: true,
         data: tickets,
-        pagination: { total, page, limit, totalPages: Math.ceil(total / limit) }
+        pagination: {
+          total,
+          page,
+          limit: effectiveLimit,
+          totalPages: Math.ceil(total / effectiveLimit)
+        }
       });
     } catch (err) {
       next(err);

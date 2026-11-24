@@ -102,9 +102,16 @@ class TicketService {
 
   async getTickets(user, filters) {
     if (!user) throw { statusCode: 401, message: 'Unauthorized' };
-    const { tickets, total } = await ticketRepo.getVisibleTickets(user, filters);
+    const { tickets, total, limit } = await ticketRepo.getVisibleTickets(user, filters);
     const enriched = await ticketRepo.enrichTicketsWithSubData(tickets);
-    return { tickets: enriched, total };
+    return { tickets: enriched, total, limit };
+  }
+
+  // Used by the "All Department Tickets" summary strip. No CEO/manager guard:
+  // results are already scoped to the caller's visible tickets in the repo.
+  async getTicketInsights(user, filters) {
+    if (!user) throw { statusCode: 401, message: 'Unauthorized' };
+    return await ticketRepo.getTicketInsights(user, filters || {});
   }
 
   async getTicket(ticketId, user) {

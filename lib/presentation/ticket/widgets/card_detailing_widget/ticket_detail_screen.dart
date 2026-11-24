@@ -115,7 +115,10 @@ class _TicketDetailScreenState extends State<TicketDetailScreen> {
       child: SingleChildScrollView(
         child: Column(
           children: [
-            TicketDetailAppbar(ticket: ticket),
+            TicketDetailAppbar(
+              ticket: ticket,
+              printedByName: widget.user.name,
+            ),
             Center(
               child: ConstrainedBox(
                 constraints: BoxConstraints(

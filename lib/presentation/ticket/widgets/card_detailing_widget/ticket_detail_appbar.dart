@@ -7,8 +7,13 @@ import 'package:tasknest/presentation/ticket/model/ticketmodel.dart';
 import 'package:tasknest/presentation/ticket/widgets/card_detailing_widget/appbar_print_button.dart';
 
 class TicketDetailAppbar extends StatelessWidget {
-  const TicketDetailAppbar({super.key, required this.ticket});
+  const TicketDetailAppbar({
+    super.key,
+    required this.ticket,
+    required this.printedByName,
+  });
   final TicketModel ticket;
+  final String printedByName;
   @override
   Widget build(BuildContext context) {
     // Widget build(TicketModel ticket) {
@@ -116,7 +121,7 @@ class TicketDetailAppbar extends StatelessWidget {
             ),
           ),
           const SizedBox(width: 8),
-          PrintButton(ticket: ticket, userName: ticket.createdByName),
+          PrintButton(ticket: ticket, printedByName: printedByName),
         ],
       ),
     );
