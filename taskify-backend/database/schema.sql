@@ -21,6 +21,7 @@ CREATE TABLE departments (
   company_id    INT           REFERENCES companies(id),
   parent_id     INT           REFERENCES departments(id),
   tier          VARCHAR(20)   NOT NULL CHECK (tier IN ('upper','lower')),
+  is_visible    BOOLEAN       NOT NULL DEFAULT TRUE,
   created_at    TIMESTAMPTZ   DEFAULT NOW()
 );
 

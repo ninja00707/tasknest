@@ -136,6 +136,7 @@ class AdminDeptModel {
   final String? parentName;
   final String? companyName;
   final bool isShared;
+  final bool isVisible;
 
   AdminDeptModel({
     required this.id,
@@ -147,6 +148,7 @@ class AdminDeptModel {
     this.parentName,
     this.companyName,
     this.isShared = false,
+    this.isVisible = true,
   });
 
   factory AdminDeptModel.fromJson(Map<String, dynamic> json) => AdminDeptModel(
@@ -159,6 +161,7 @@ class AdminDeptModel {
     parentName: json['parent_name'],
     companyName: json['company_name'],
     isShared: json['is_shared'] ?? false,
+    isVisible: json['is_visible'] ?? true,
   );
 
   Map<String, dynamic> toJson() => {
@@ -168,6 +171,7 @@ class AdminDeptModel {
     'tier': tier,
     'parentId': parentId,
     'isShared': isShared,
+    'isVisible': isVisible,
   };
 }
 

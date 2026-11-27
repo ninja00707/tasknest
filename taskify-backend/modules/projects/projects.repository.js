@@ -242,6 +242,7 @@ class ProjectRepository {
                d.company_id, c.name AS company_name
         FROM departments d
         LEFT JOIN companies c ON c.id = d.company_id
+        WHERE d.is_visible = TRUE
         ORDER BY d.tier, d.name
       `),
     ]);

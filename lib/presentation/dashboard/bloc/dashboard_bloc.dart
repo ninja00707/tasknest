@@ -71,6 +71,25 @@ class DashboardBloc extends Bloc<DashboardEvent, DashboardState> {
     return null;
   }
 
+  /// Re-applies every active filter on the backend. Used when a socket event
+  /// can change server-side "My Team" membership — the local patch must not
+  /// decide what belongs in that view.
+  void _refreshFilteredList(DashboardLoaded state) {
+    add(
+      FilterTickets(
+        status: state.filterStatus,
+        priority: state.filterPriority,
+        search: state.filterSearch,
+        teamOnly: state.filterTeam,
+        departmentId: state.filterDepartmentId,
+        createdFrom: state.filterCreatedFrom,
+        createdTo: state.filterCreatedTo,
+        overdueOnly: state.filterOverdueOnly,
+        page: state.currentPage,
+      ),
+    );
+  }
+
   // ── Socket ────────────────────────────────────────────────────────
   final Set<int> _pendingPatchIds = {};
   Timer? _socketDebounce;
@@ -179,6 +198,16 @@ class DashboardBloc extends Bloc<DashboardEvent, DashboardState> {
         return;
       }
 
+      // "My Team" is a server-side visibility scope. A self-assignment or a
+      // department assignment can move a ticket into/out of that scope, so a
+      // blind local patch would leave stale or out-of-scope cards behind.
+      // Re-apply the active filters and let the backend decide membership.
+      final teamState = _getLoadedStateOrNull();
+      if (teamState?.filterTeam == true) {
+        _refreshFilteredList(teamState!);
+        return;
+      }
+
       // Sub-tickets should never appear as standalone cards in the dashboard.
       // Walk up the parent chain to find the root ancestor that IS in the list.
       if (updated.parentTicketId != null) {
@@ -243,6 +272,13 @@ class DashboardBloc extends Bloc<DashboardEvent, DashboardState> {
       // Project tickets live only inside their project screen — never on the
       // main dashboard / department board.
       if (ticket.projectId != null) return;
+
+      // New tickets must obey the same server-side team scope as the list.
+      final current = _getLoadedStateOrNull();
+      if (current?.filterTeam == true) {
+        _refreshFilteredList(current!);
+        return;
+      }
 
       final list = List<TicketModel>.from(latest.tickets);
 

@@ -462,6 +462,8 @@ class ConstStrings {
   static const String noneTopLevel = 'None (top-level)';
   static const String sharedDepartment = 'Shared Department';
   static const String visibleAcrossCompanies = 'Visible across all companies';
+  static const String visibleDepartment = 'Visible Department';
+  static const String hiddenFromNonAdmins = 'Off = private (admins only)';
   static const String deleteTicket = 'Delete Ticket?';
 
   // ──────────────────────────────────────────────

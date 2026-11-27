@@ -229,11 +229,21 @@ class TicketRepository {
     const extraCTEs = [];
 
     if (scope === 'team') {
+      // "My Team" = the manager, their direct reports and everyone else in the
+      // manager's department. This matches the assignment rights: a manager can
+      // self-assign or assign to any employee of the department, so those
+      // tickets must stay visible after the action instead of disappearing.
       params.push(user.id);
       const userIdParam = `$${params.length}`;
+      params.push(user.department_id);
+      const deptIdParam = `$${params.length}`;
       whereClause += ` AND (
-        t.created_by_id IN (SELECT id FROM users WHERE reports_to = ${userIdParam})
+        t.created_by_id = ${userIdParam}
+        OR t.assigned_to_id = ${userIdParam}
+        OR t.created_by_id IN (SELECT id FROM users WHERE reports_to = ${userIdParam})
         OR t.assigned_to_id IN (SELECT id FROM users WHERE reports_to = ${userIdParam})
+        OR t.created_by_id IN (SELECT id FROM users WHERE department_id = ${deptIdParam})
+        OR t.assigned_to_id IN (SELECT id FROM users WHERE department_id = ${deptIdParam})
       )`;
     } else if (user.role === 'ceo') {
       // CEO sees all top-level — only company isolation applies (added below)
@@ -1517,7 +1527,7 @@ class TicketRepository {
   async getDepartments(companyId) {
     const result = await pool.query(
       `SELECT id, name, code, tier, parent_id FROM departments
-       WHERE company_id = $1 OR is_shared = TRUE
+       WHERE (company_id = $1 OR is_shared = TRUE) AND is_visible = TRUE
        ORDER BY tier, name`,
       [companyId]
     );
@@ -2349,6 +2359,7 @@ class TicketRepository {
       FROM departments d
       LEFT JOIN tickets t ON t.assigned_dept_id = d.id
       WHERE t.project_id IS NULL
+        AND d.is_visible = TRUE
         AND ($1::boolean OR (d.company_id = $2 OR d.is_shared = TRUE))
       GROUP BY d.id, d.code, d.name
       ORDER BY d.name ASC

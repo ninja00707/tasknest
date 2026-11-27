@@ -42,6 +42,9 @@ expected_columns(tbl, col, needed_by) AS (
     ('users', 'reports_to',          'migration_v9_server_catchup.sql'),
     ('users', 'designation',         'migration_v9_server_catchup.sql'),
     ('users', 'see_all_companies',   'migration_v9_server_catchup.sql'),
+    -- departments
+    ('departments', 'is_shared',     'migration_matrix.sql'),
+    ('departments', 'is_visible',    'migration_v15_department_visibility.sql'),
     -- tickets
     ('tickets', 'ticket_number',     'migration_v3_ticket_number.sql'),
     ('tickets', 'version',           'migration_v7_outbox.sql'),

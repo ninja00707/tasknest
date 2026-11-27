@@ -1,7 +1,7 @@
-# TaskNest — Live Update Runbook (v10 → v14)
+# TaskNest — Live Update Runbook (v10 → v15)
 
 Use this when replacing a running production install with a newer build.
-Branch: `testing_0.0.4` · commits: `3624580` + deploys.
+Branch: `development_0.0.4_MNM` · commits: `3624580` + latest verified build.
 
 ---
 
@@ -17,6 +17,7 @@ Branch: `testing_0.0.4` · commits: `3624580` + deploys.
 | `migration_v13_ticket_archived.sql` | `tickets.archived_at` + partial index | Archive card |
 | `migration_v14_task_number.sql` | `task_number_seq` + **renumbers existing project tickets** | ❌ never run on live |
 | `migration_v14_task_number_sequence_only.sql` | `task_number_seq` only — **no ticket numbers touched** | ✅ run this on live |
+| `migration_v15_department_visibility.sql` | `departments.is_visible` (all existing departments stay visible) | Admin On/Off private-department switch |
 | `migration_v7..v9` | outbox / disputes / catch-up columns | Only if never applied |
 
 There is **no new migration for the “last moved by” work** — it reads
@@ -85,6 +86,8 @@ psql "$DATABASE_URL" -v ON_ERROR_STOP=1 --single-transaction -f database/migrati
 psql "$DATABASE_URL" -v ON_ERROR_STOP=1 --single-transaction -f database/migration_v13_ticket_archived.sql
 # live-safe: creates the sequence only, never touches existing ticket numbers
 psql "$DATABASE_URL" -v ON_ERROR_STOP=1 --single-transaction -f database/migration_v14_task_number_sequence_only.sql
+# additive admin visibility switch: does not change ticket data
+psql "$DATABASE_URL" -v ON_ERROR_STOP=1 --single-transaction -f database/migration_v15_department_visibility.sql
 ```
 
 Or the project runner (no implicit transaction — run one file at a time and
@@ -214,6 +217,9 @@ the service worker updates).
    ```
    should stay near zero and *not* produce duplicate notification rows.
 8. `pm2 logs tasknest-api --lines 100` — no migration/`JWT_SECRET` errors.
+9. Admin panel → Departments: toggle one department OFF; it must disappear from
+   non-admin department dropdowns/project directory but stay visible in the
+   admin list, and its existing tickets must remain visible. Toggle it back ON.
 
 Rollback: restore the DB dump, put the previous backend folder back,
 `pm2 reload`, restore the previous web root.

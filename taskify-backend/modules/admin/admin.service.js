@@ -82,7 +82,7 @@ exports.getDepartment = async (id) => {
 };
 
 exports.createDepartment = async (body) => {
-  const { name, code, companyId, tier, parentId, isShared } = body;
+  const { name, code, companyId, tier, parentId, isShared, isVisible } = body;
   if (!name || !code || companyId === undefined) {
     const e = new Error('Name, code and companyId are required');
     e.statusCode = 400; throw e;
@@ -94,7 +94,7 @@ exports.createDepartment = async (body) => {
       e.statusCode = 400; throw e;
     }
   }
-  return repo.createDepartment({ name, code, companyId, tier, parentId, isShared });
+  return repo.createDepartment({ name, code, companyId, tier, parentId, isShared, isVisible });
 };
 
 exports.updateDepartment = async (id, body) => {
@@ -107,6 +107,7 @@ exports.updateDepartment = async (id, body) => {
   if (body.tier !== undefined) updates.tier = body.tier;
   if (body.parentId !== undefined) updates.parent_id = body.parentId;
   if (body.isShared !== undefined) updates.is_shared = body.isShared;
+  if (body.isVisible !== undefined) updates.is_visible = body.isVisible;
   if (Object.keys(updates).length === 0) return dept;
   return repo.updateDepartment(id, updates);
 };

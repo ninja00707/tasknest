@@ -157,6 +157,10 @@ class AdminDepartmentsScreen extends StatelessWidget {
                             style:
                                 TextStyle(fontWeight: FontWeight.w700))),
                     DataColumn(
+                        label: Text('Visible',
+                            style:
+                                TextStyle(fontWeight: FontWeight.w700))),
+                    DataColumn(
                         label: Text('Actions',
                             style:
                                 TextStyle(fontWeight: FontWeight.w700))),
@@ -177,6 +181,17 @@ class AdminDepartmentsScreen extends StatelessWidget {
                                     size: 18,
                                     color:
                                         ThemeColors.unifiedTextMuted)),
+                            DataCell(Switch(
+                              value: d.isVisible,
+                              activeThumbColor: ThemeColors.unifiedSuccess,
+                              onChanged: (v) => bloc.add(
+                                UpdateDepartment(
+                                  d.id,
+                                  {'isVisible': v},
+                                  context,
+                                ),
+                              ),
+                            )),
                             DataCell(Row(
                               children: [
                                 IconButton(
@@ -262,6 +277,7 @@ class AdminDepartmentsScreen extends StatelessWidget {
     String? tier = existing?.tier ?? 'upper';
     int? parentId = existing?.parentId;
     bool isShared = existing?.isShared ?? false;
+    bool isVisible = existing?.isVisible ?? true;
     final formKey = GlobalKey<FormState>();
 
     final filteredDepts = existing == null
@@ -357,6 +373,17 @@ class AdminDepartmentsScreen extends StatelessWidget {
                     onChanged: (v) =>
                         setDlgState(() => isShared = v),
                   ),
+                  const SizedBox(height: 8),
+                  SwitchListTile(
+                    title: const Text(ConstStrings.visibleDepartment),
+                    subtitle:
+                        const Text(ConstStrings.hiddenFromNonAdmins),
+                    value: isVisible,
+                    activeThumbColor: ThemeColors.unifiedSuccess,
+                    contentPadding: EdgeInsets.zero,
+                    onChanged: (v) =>
+                        setDlgState(() => isVisible = v),
+                  ),
                 ],
               ),
             ),
@@ -375,6 +402,7 @@ class AdminDepartmentsScreen extends StatelessWidget {
                   'tier': tier,
                   'parentId': parentId,
                   'isShared': isShared,
+                  'isVisible': isVisible,
                 };
                 Navigator.pop(ctx);
                 if (existing == null) {

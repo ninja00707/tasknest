@@ -5,8 +5,9 @@
 -- ============================================================
 BEGIN;
 
--- 0. Add is_shared column (needed by new backend filtering)
+-- 0. Add department flag columns (needed by backend filtering)
 ALTER TABLE departments ADD COLUMN IF NOT EXISTS is_shared BOOLEAN DEFAULT FALSE;
+ALTER TABLE departments ADD COLUMN IF NOT EXISTS is_visible BOOLEAN NOT NULL DEFAULT TRUE;
 
 -- Mark Administration [HOCM Daily Wager] (87) and IT [HOCM] (79) as shared between companies
 UPDATE departments SET is_shared = TRUE WHERE id IN (79, 87);
