@@ -233,9 +233,13 @@ class _DeptProgressCardState extends State<_DeptProgressCard> {
   bool get _canSelfAssign =>
       _isEmployee && _isMyDept && widget.dept.isOpen && !widget.dept.isAssigned;
 
-  // Manager assign: manager in same dept, task is open and unassigned
+  // Manager assign: own department, or a department reached via My Team
+  // (a direct report sits outside the manager's own department).
   bool get _canAssignEmployee =>
-      _isManager && _isMyDept && widget.dept.isOpen && !widget.dept.isAssigned;
+      _isManager &&
+      (_isMyDept || widget.ticket.canAssign) &&
+      widget.dept.isOpen &&
+      !widget.dept.isAssigned;
 
   void _markDone() {
     if (!_formKey.currentState!.validate()) return;
@@ -420,9 +424,12 @@ class _DeptProgressCardState extends State<_DeptProgressCard> {
             BlocBuilder<DashboardBloc, DashboardState>(
               buildWhen: (prev, curr) => prev != curr,
               builder: (context, state) {
-                final employees = state is DashboardLoaded
+                final allEmployees = state is DashboardLoaded
                     ? state.employees
                     : <EmployeeModel>[];
+                final employees = allEmployees
+                    .where((e) => e.departmentId == dept.departmentId)
+                    .toList();
                 if (employees.isEmpty) return const SizedBox.shrink();
                 _selectedEmployeeId ??= dept.assignedToId ?? employees.first.id;
                 return Row(

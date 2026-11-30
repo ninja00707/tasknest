@@ -473,14 +473,17 @@ class SubTicketProgressSection extends StatelessWidget {
 
     if (loadedState == null) return;
 
-    if (loadedState.employees.isEmpty) {
+    final employees = loadedState.employees
+        .where((e) => e.departmentId == deptId)
+        .toList();
+    if (employees.isEmpty) {
       ScaffoldMessenger.of(context).showSnackBar(
         const SnackBar(content: Text(ConstStrings.noEmployeesInDept)),
       );
       return;
     }
 
-    int selectedId = loadedState.employees.first.id;
+    int selectedId = employees.first.id;
 
     showDialog(
       context: context,
@@ -492,7 +495,7 @@ class SubTicketProgressSection extends StatelessWidget {
               content: DropdownButtonFormField<int>(
                 initialValue: selectedId,
                 isExpanded: true,
-                items: loadedState!.employees.map((e) {
+                items: employees.map((e) {
                   return DropdownMenuItem(
                     value: e.id,
                     child: Text(

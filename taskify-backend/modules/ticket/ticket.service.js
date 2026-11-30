@@ -479,7 +479,7 @@ class TicketService {
       Number(ticketId),
       Number(departmentId),
       user.id,
-      user.id
+      user
     );
 
     await ticketRepo.logAction(
@@ -509,7 +509,7 @@ class TicketService {
       Number(ticketId),
       Number(departmentId),
       Number(employeeId),
-      user.id
+      user
     );
 
     const assignedEmployee = await ticketRepo.getUserById(Number(employeeId));
@@ -855,7 +855,7 @@ return updated;
     throw { statusCode: 400, message: 'Cannot assign a ticket that is already closed' };
   }
 
-  const updated = await ticketRepo.assignToEmployee(ticketId, employeeId, user.id);
+  const updated = await ticketRepo.assignToEmployee(ticketId, employeeId, user);
   if (!updated) throw { statusCode: 400, message: 'Unable to assign ticket' };
   this._invalidateStats(user.id, employeeId);
 

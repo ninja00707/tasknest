@@ -57,11 +57,12 @@ class TicketActions extends StatelessWidget {
                 context.read<TicketBloc>().add(SelfAssignTicket(ticket.id)),
           ),
 
-        // 2. Managerial Assign: Only for Managers of the assigned department if unassigned
+        // 2. Managerial Assign: own department or a department where the
+        //    manager has outside reports (My Team department access).
         if (isManager &&
             !ticket.isManagementDisabled &&
             isUnassigned &&
-            isAssignedToMyDept &&
+            ticket.canAssign &&
             !hasUnfinalizedSubs)
           ActionBtn(
             icon: Icons.manage_accounts_outlined,

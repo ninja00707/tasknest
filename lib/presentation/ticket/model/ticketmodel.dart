@@ -19,6 +19,7 @@ class TicketModel {
   final String? myAssignedToName;
   final String? assignedToReportsToName;
   final String? createdByReportsToName;
+  final bool canAssign;
   final String? transferredFromCode;
   final DateTime createdAt;
   final DateTime? dueDate;
@@ -73,6 +74,7 @@ class TicketModel {
     this.myAssignedToName,
     this.assignedToReportsToName,
     this.createdByReportsToName,
+    this.canAssign = false,
     this.transferredFromCode,
     required this.createdAt,
     this.dueDate,
@@ -133,6 +135,7 @@ class TicketModel {
     myAssignedToName: j['my_assigned_to_name'],
     assignedToReportsToName: j['assigned_to_reports_to_name'],
     createdByReportsToName: j['created_by_reports_to_name'],
+    canAssign: j['can_assign'] == true,
     transferredFromCode: j['transferred_from_code'] ?? 'None',
     createdAt: DateTime.parse(
       j['created_at'] ?? DateTime.now().toIso8601String(),
@@ -213,6 +216,7 @@ class TicketModel {
         myAssignedToName: myAssignedToName,
         assignedToReportsToName: assignedToReportsToName,
         createdByReportsToName: createdByReportsToName,
+        canAssign: canAssign,
         transferredFromCode: transferredFromCode,
         createdAt: createdAt,
         dueDate: dueDate,
@@ -322,6 +326,7 @@ class ChildTicketModel {
   final String priority;
   final int immediateChildCount;
   final bool hasActiveChildren;
+  final bool canAssign;
 
   ChildTicketModel({
     required this.id,
@@ -342,6 +347,7 @@ class ChildTicketModel {
     this.priority = 'medium',
     this.immediateChildCount = 0,
     this.hasActiveChildren = false,
+    this.canAssign = false,
     this.closedAt,
     this.reopenCount = 0,
   });
@@ -376,6 +382,7 @@ class ChildTicketModel {
     immediateChildCount:
         int.tryParse(j['immediate_child_count']?.toString() ?? '0') ?? 0,
     hasActiveChildren: j['has_active_children'] == true,
+    canAssign: j['can_assign'] == true,
     closedAt: j['closed_at'] != null ? DateTime.parse(j['closed_at']) : null,
     reopenCount: j['reopen_count'] ?? 0,
   );

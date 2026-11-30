@@ -229,22 +229,28 @@ class TicketRepository {
     const extraCTEs = [];
 
     if (scope === 'team') {
-      // "My Team" = the manager, their direct reports and everyone else in the
-      // manager's department. This matches the assignment rights: a manager can
-      // self-assign or assign to any employee of the department, so those
-      // tickets must stay visible after the action instead of disappearing.
+      // "My Team" = every ticket of the departments where the manager has
+      // direct reports OUTSIDE the manager's own department. Tickets handled
+      // by people inside the department stay in the normal department view.
       params.push(user.id);
       const userIdParam = `$${params.length}`;
       params.push(user.department_id);
       const deptIdParam = `$${params.length}`;
-      whereClause += ` AND (
-        t.created_by_id = ${userIdParam}
-        OR t.assigned_to_id = ${userIdParam}
-        OR t.created_by_id IN (SELECT id FROM users WHERE reports_to = ${userIdParam})
-        OR t.assigned_to_id IN (SELECT id FROM users WHERE reports_to = ${userIdParam})
-        OR t.created_by_id IN (SELECT id FROM users WHERE department_id = ${deptIdParam})
-        OR t.assigned_to_id IN (SELECT id FROM users WHERE department_id = ${deptIdParam})
-      )`;
+      extraCTEs.push(`team_report_departments AS (
+        SELECT DISTINCT department_id FROM users
+        WHERE reports_to = ${userIdParam}
+          AND department_id <> ${deptIdParam}
+          AND is_active = TRUE
+      )`);
+      extraCTEs.push(`team_visible_roots AS (
+        SELECT t.id FROM tickets t
+        WHERE t.parent_ticket_id IS NULL
+          AND (
+            t.assigned_dept_id IN (SELECT department_id FROM team_report_departments)
+            OR t.created_by_dept IN (SELECT department_id FROM team_report_departments)
+          )
+      )`);
+      whereClause += ` AND t.id IN (SELECT id FROM team_visible_roots)`;
     } else if (user.role === 'ceo') {
       // CEO sees all top-level — only company isolation applies (added below)
     } else {
@@ -543,15 +549,36 @@ class TicketRepository {
 
     const result = await pool.query(query, params);
     const total = result.rows.length > 0 ? Number(result.rows[0].total_count) : 0;
-    const tickets = await this.enrichTicketsWithChildData(result.rows);
+    const tickets = await this.enrichTicketsWithChildData(result.rows, user);
     // Return the limit actually used so the controller can compute totalPages
     // from the same value. (Search requests are widened to 100 above.)
     return { tickets, total, limit: effectiveLimit };
   }
 
-  async enrichTicketsWithChildData(tickets) {
+  async _getAssignableDepartmentIds(user) {
+    if (!user) return new Set();
+    const result = await pool.query(
+      `SELECT DISTINCT department_id FROM users
+       WHERE reports_to = $1 AND department_id <> $2 AND is_active = TRUE`,
+      [user.id, user.department_id]
+    );
+    return new Set(result.rows.map((r) => Number(r.department_id)));
+  }
+
+  _canAssignInDepartment(deptId, user, assignableDepts) {
+    if (!user) return false;
+    if (user.role === 'ceo') return true;
+    const dept = Number(deptId);
+    if (Number.isFinite(dept) && dept === Number(user.department_id)) return true;
+    return assignableDepts.has(dept);
+  }
+
+  async enrichTicketsWithChildData(tickets, user = null) {
     if (tickets.length === 0) return tickets;
     const ids = tickets.map(t => t.id);
+    const assignableDepts = await this._getAssignableDepartmentIds(user);
+    const canAssign = (deptId) =>
+      this._canAssignInDepartment(deptId, user, assignableDepts);
 
     // Fetch ALL descendants for these master tickets recursively
     const children = await pool.query(`
@@ -604,7 +631,11 @@ class TicketRepository {
 
     return tickets.map(t => ({
       ...t,
-      children: byMaster[t.id] || []
+      can_assign: canAssign(t.assigned_dept_id),
+      children: (byMaster[t.id] || []).map(child => ({
+        ...child,
+        can_assign: canAssign(child.assigned_dept_id),
+      })),
     }));
   }
 
@@ -830,6 +861,14 @@ class TicketRepository {
 
     ticket = await this.enrichTicketWithSubData(ticket);
 
+    // Same assignment right the ticket list exposes to the UI.
+    const detailAssignableDepts = await this._getAssignableDepartmentIds(user);
+    ticket.can_assign = this._canAssignInDepartment(
+      ticket.assigned_dept_id,
+      user,
+      detailAssignableDepts
+    );
+
     // ── Fetch comments ─────────────────────────────────────────────
     const commentsRes = await pool.query(`
       SELECT tc.*, u.name AS user_name, d.code AS dept_code
@@ -965,6 +1004,17 @@ class TicketRepository {
         );
         if (reportsToMe.rows.length > 0) return ticket;
       }
+      // My Team also covers every ticket of a department where the manager
+      // has a direct report (not only tickets that report personally handled).
+      const reportDeptCheck = await pool.query(
+        `SELECT 1 FROM users
+         WHERE reports_to = $1
+           AND department_id IN ($2, $3)
+           AND is_active = TRUE
+         LIMIT 1`,
+        [user.id, ticket.assigned_dept_id, ticket.created_by_dept]
+      );
+      if (reportDeptCheck.rows.length > 0) return ticket;
       // For sub-tickets, walk up the parent chain via single recursive CTE
       if (ticket.parent_ticket_id) {
         const chainResult = await pool.query(`
@@ -1330,20 +1380,40 @@ class TicketRepository {
   }
 
   // ── Manager assigns ticket to employee ───────────────────────────────────
-  async assignToEmployee(ticketId, employeeId, managerId) {
+  async assignToEmployee(ticketId, employeeId, user) {
     const client = await pool.connect();
     try {
       await client.query('BEGIN');
-      const empCheck = await client.query(
-        `SELECT u.id FROM users u WHERE u.id = $1 AND u.department_id = (
-           SELECT u2.department_id FROM users u2 WHERE u2.id = $2
-         )`,
-        [employeeId, managerId]
+      const check = await client.query(
+        `SELECT
+           t.assigned_dept_id,
+           e.department_id AS employee_dept_id,
+           e.company_id AS employee_company_id,
+           e.is_active
+         FROM tickets t
+         JOIN users e ON e.id = $2
+         WHERE t.id = $1`,
+        [ticketId, employeeId]
       );
 
-      if (empCheck.rows.length === 0) {
+      const row = check.rows[0];
+      if (!row || !row.is_active) {
         await client.query('ROLLBACK');
-        throw new Error('Employee not in same department');
+        throw { statusCode: 404, message: 'Employee not found' };
+      }
+      if (!user.see_all_companies && Number(row.employee_company_id) !== Number(user.company_id)) {
+        await client.query('ROLLBACK');
+        throw { statusCode: 403, message: 'Employee not in your company' };
+      }
+      if (Number(row.employee_dept_id) !== Number(row.assigned_dept_id)) {
+        await client.query('ROLLBACK');
+        throw { statusCode: 400, message: 'Employee not in ticket department' };
+      }
+
+      const assignableDepts = await this._getAssignableDepartmentIds(user);
+      if (!this._canAssignInDepartment(row.assigned_dept_id, user, assignableDepts)) {
+        await client.query('ROLLBACK');
+        throw { statusCode: 403, message: 'You cannot assign this ticket' };
       }
 
       const result = await client.query(`
@@ -1358,8 +1428,8 @@ class TicketRepository {
         return null;
       }
 
-      const row = await client.query(`SELECT * FROM tickets WHERE id = $1`, [ticketId]);
-      const ticket = row.rows[0];
+      const rowTicket = await client.query(`SELECT * FROM tickets WHERE id = $1`, [ticketId]);
+      const ticket = rowTicket.rows[0];
       if (ticket) {
         await this.insertOutbox({
           eventType: 'TICKET_ASSIGNED',
@@ -1367,7 +1437,7 @@ class TicketRepository {
           parentTicketId: ticket.parent_ticket_id,
           payload: { ticket },
           version: ticket.version || 1,
-          actingUserId: managerId,
+          actingUserId: user.id,
         }, client);
       }
       await client.query('COMMIT');
@@ -2147,21 +2217,38 @@ class TicketRepository {
     }
   }
 
-  async assignSubDeptToEmployee(ticketId, departmentId, employeeId, managerId) {
+  async assignSubDeptToEmployee(ticketId, departmentId, employeeId, user) {
     const client = await pool.connect();
     try {
       await client.query('BEGIN');
 
-      const empCheck = await client.query(
-        `SELECT u.id FROM users u WHERE u.id = $1 AND u.department_id = (
-           SELECT u2.department_id FROM users u2 WHERE u2.id = $2
-         )`,
-        [employeeId, managerId]
+      const check = await client.query(
+        `SELECT u.department_id AS employee_dept_id,
+                u.company_id AS employee_company_id,
+                u.is_active
+         FROM users u
+         WHERE u.id = $1`,
+        [employeeId]
       );
 
-      if (empCheck.rows.length === 0) {
+      const row = check.rows[0];
+      if (!row || !row.is_active) {
         await client.query('ROLLBACK');
-        throw new Error('Employee not in same department');
+        throw { statusCode: 404, message: 'Employee not found' };
+      }
+      if (!user.see_all_companies && Number(row.employee_company_id) !== Number(user.company_id)) {
+        await client.query('ROLLBACK');
+        throw { statusCode: 403, message: 'Employee not in your company' };
+      }
+      if (Number(row.employee_dept_id) !== Number(departmentId)) {
+        await client.query('ROLLBACK');
+        throw { statusCode: 400, message: 'Employee not in department task' };
+      }
+
+      const assignableDepts = await this._getAssignableDepartmentIds(user);
+      if (!this._canAssignInDepartment(departmentId, user, assignableDepts)) {
+        await client.query('ROLLBACK');
+        throw { statusCode: 403, message: 'You cannot assign this department task' };
       }
 
       const result = await client.query(`
@@ -2191,7 +2278,7 @@ class TicketRepository {
           parentTicketId: enriched.parent_ticket_id || null,
           payload: { ticket: enriched },
           version: enriched.version || 1,
-          actingUserId: managerId,
+          actingUserId: user.id,
         }, client);
       }
 
