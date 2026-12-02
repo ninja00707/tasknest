@@ -40,7 +40,12 @@ class SocketHelper {
       });
 
   Stream<SocketEvent> onNotificationEvents() => events.where((e) {
-        return e.type == 'NOTIFICATION_COUNT' || e.type == 'COMMENT_ADDED';
+        return e.type == 'NOTIFICATION_COUNT' ||
+            e.type == 'COMMENT_ADDED' ||
+            e.type == 'PROJECT_CREATED' ||
+            e.type == 'PROJECT_UPDATED' ||
+            e.type == 'PROJECT_DELETED' ||
+            e.type == 'PROJECT_TASK_UPDATED';
       });
 
   Stream<SocketEvent> onDisputeEvents() =>

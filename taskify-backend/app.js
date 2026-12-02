@@ -15,6 +15,11 @@ const projectRoutes = require('./modules/projects/projects.routes');
 
 const app = express();
 
+// Behind nginx/IIS the socket + API requests arrive from the proxy. Without
+// this, express-rate-limit sees one IP for every user and can block the whole
+// office during a busy ticket window.
+app.set('trust proxy', 1);
+
 // ── Initialize infrastructure (non-blocking) ────────────────────────────────
 cache.init().catch(err => console.warn('[App] Cache init warning:', err.message));
 queueManager.init().catch(err => console.warn('[App] Queue init warning:', err.message));

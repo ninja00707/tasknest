@@ -1,4 +1,4 @@
-# TaskNest — Live Update Runbook (v10 → v15)
+# TaskNest — Live Update Runbook (v10 → v16)
 
 Use this when replacing a running production install with a newer build.
 Branch: `development_0.0.4_MNM` · commits: `3624580` + latest verified build.
@@ -18,6 +18,7 @@ Branch: `development_0.0.4_MNM` · commits: `3624580` + latest verified build.
 | `migration_v14_task_number.sql` | `task_number_seq` + **renumbers existing project tickets** | ❌ never run on live |
 | `migration_v14_task_number_sequence_only.sql` | `task_number_seq` only — **no ticket numbers touched** | ✅ run this on live |
 | `migration_v15_department_visibility.sql` | `departments.is_visible` (all existing departments stay visible) | Admin On/Off private-department switch |
+| `migration_v16_notifications_deploy.sql` | Safe combined catch-up: nullable `notifications.ticket_id`, outbox, projects, disputes, ticket members, visibility, sequences | Existing DB that may be behind, including project/task notifications |
 | `migration_v7..v9` | outbox / disputes / catch-up columns | Only if never applied |
 
 There is **no new migration for the “last moved by” work** — it reads
@@ -25,6 +26,12 @@ There is **no new migration for the “last moved by” work** — it reads
 
 All of `v10→v13` are additive and re-runnable (`IF NOT EXISTS` / guarded
 `UPDATE`).
+
+For an existing server that may be missing some of the above, the single safe
+catch-up is `migration_v16_notifications_deploy.sql`. It is idempotent, does
+**not** update `tickets.ticket_number`, and includes the live-safe
+`task_number_seq` sequence logic. It can be run instead of applying v7→v15 one
+by one.
 
 > **Live ticket numbers are frozen.** Do **not** run
 > `migration_v14_task_number.sql` on production — it rewrites
@@ -97,6 +104,16 @@ watch for errors):
 node database/run_migration.js database/migration_v10_projects.sql
 ```
 
+If the server database may be behind (including the project/task notification
+change), run the single safe catch-up instead:
+
+```bash
+psql "$DATABASE_URL" -v ON_ERROR_STOP=1 -f database/migration_v16_notifications_deploy.sql
+```
+
+It wraps its own transaction, is re-runnable, and never changes existing
+`ticket_number` values.
+
 Re-run `check_schema.js` afterwards; it must print `✓ Schema complete`.
 
 ---
@@ -121,49 +138,58 @@ Re-run `check_schema.js` afterwards; it must print `✓ Schema complete`.
    pm2 status
    ```
 
-5. Set `WORKERS` correctly (see “Known issues” — outbox duplication).
+5. `WORKERS` may be greater than 1. The outbox processor now claims rows with
+   `FOR UPDATE SKIP LOCKED`, so parallel workers cannot emit the same event
+   twice. No single-worker workaround or extra migration is required.
 
 ---
 
-## 4. Deploy the Flutter web build — **check this first**
+## 4. Deploy the Flutter web build — runtime environment auto-detects
 
-`lib/env.dart` currently has:
+`lib/env.dart` no longer hardcodes `isLive = false`. It checks
+`html.window.location.hostname` in the browser at runtime:
 
-```dart
-static bool isLive = false;   // -> http://localhost:5050/api/
-```
+| Hostname | API base | Socket URL |
+|---|---|---|
+| `localhost` / `127.0.0.1` | `http://localhost:5050/api/` | `http://localhost:5050` |
+| anything else (deployed HTTPS) | same-origin `/api/` | same-origin `/socket.io/` |
 
-`false` makes the **browser** call `localhost:5050`, i.e. the user's own PC.
-The build in `build/web` (generated 2026-11-17) contains `localhost:5050`.
-Before shipping a build, verify:
-
-```bash
-grep -c "localhost:5050" build/web/main.dart.js   # should be 0
-```
-
-If it is not 0, set `isLive = true`, rebuild, then copy:
+The compiled JS still contains the literal `http://localhost:5050` string as
+the dead local-development branch. That is expected. Do **not** use the old
+`grep -c "localhost:5050" build/web/main.dart.js # should be 0` check. Verify
+the runtime detection instead:
 
 ```bash
-flutter build web --release
+grep -F "window.location.hostname" build/web/main.dart.js   # should be present
+```
+
+`Env.isLive` can still be overridden in code if necessary.
+`Env.socketHostOverride` should stay `null` on the deployed site so sockets use
+`window.location.origin`; set it only if the public hostname cannot resolve and
+you must force a fixed socket host.
+
+Build and copy:
+
+```bash
+flutter build web --release --no-wasm-dry-run
 # copy build/web/* to the web root (nginx/IIS/Firebase)
 ```
 
-With `isLive = true`:
-- API base = `/api/`
-- Socket URL = `window.location.origin`
-
-So the web server **must** reverse-proxy:
+The web server **must** reverse-proxy both paths because the deployed build is
+same-origin:
 
 | Path | Target |
 |---|---|
 | `/api/*` | `http://127.0.0.1:5050` |
-| `/socket.io/*` | `http://127.0.0.1:5050` **with WebSocket upgrade** |
+| `/socket.io/*` | `http://127.0.0.1:5050` **with HTTP/1.1 Upgrade → WebSocket** |
+| `/icons/Icon-192.png` | served locally from `build/web/icons/` over HTTPS |
 
 nginx example:
 
 ```nginx
 location /api/ {
     proxy_pass http://127.0.0.1:5050;
+    proxy_http_version 1.1;
     proxy_set_header Host $host;
     proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
     proxy_set_header X-Forwarded-Proto $scheme;
@@ -175,6 +201,8 @@ location /socket.io/ {
     proxy_set_header Upgrade $http_upgrade;
     proxy_set_header Connection "upgrade";
     proxy_set_header Host $host;
+    proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
+    proxy_set_header X-Forwarded-Proto $scheme;
     proxy_read_timeout 3600s;
 }
 
@@ -183,8 +211,13 @@ location = /flutter_service_worker.js {
 }
 ```
 
-Users with the old build cached may need a hard refresh (or bump the build so
-the service worker updates).
+For IIS, enable ARR proxying and the WebSocket protocol for the `/socket.io/`
+rule, forward `X-Forwarded-For`/`X-Forwarded-Proto`, and keep the rule scoped to
+the same site that serves the Flutter build. Do not rewrite sockets to a
+different origin unless using `Env.socketHostOverride`.
+
+Users with an old cached build may still call `localhost:5050`; hard refresh
+(and keep the service-worker `no-cache` rule) so they pick up the new build.
 
 ---
 
@@ -196,55 +229,87 @@ the service worker updates).
 - Required: `DB_*`, `JWT_SECRET`, `PORT`, `NODE_ENV=production`.
 - Optional but recommended: `REDIS_HOST`/`REDIS_PORT` (cache + BullMQ; without
   it the app falls back to in-memory, which is fine but per-worker).
-- `RATE_LIMIT_MAX` (default 300/min).
+- `RATE_LIMIT_MAX` (default 300/min). `app.js` sets `app.set('trust proxy', 1)`,
+  so the proxy must forward `X-Forwarded-For`; if there are two trusted proxy
+  hops, raise the trust-proxy count to match instead of trusting all proxies.
 - Do not reduce `DB_POOL_MAX` below workers × expected concurrency.
 
 ---
 
 ## 6. Post-deploy smoke tests
 
-1. `GET /health` and `/api/health` return `ok` (from the public host).
-2. Login with email + code users; verify token works.
-3. Open two browsers (two departments), both sockets connected (`[Socket] User X connected` in logs).
-4. Create a ticket → other department sees it live, notification row created.
-5. Create a project, add member + observer:
+1. `GET /health` and `/api/health` return `ok` from the **public HTTPS host**
+   (not `localhost:5050`).
+2. Verify the proxy from a client browser:
+   - `https://<host>/socket.io/?EIO=4&transport=polling` returns a Socket.IO
+     handshake (`0{"sid":...}`), not a 404/HTML page.
+   - In DevTools → Network, the socket request upgrades to `101 Switching
+     Protocols` and stays connected. If it only polls, fix the IIS/nginx
+     WebSocket upgrade rule before testing notifications.
+3. Login with email + code users; verify token works and the URL stays on the
+   deployed hostname.
+4. Open two browsers (two users/departments); both sockets connect
+   (`[Socket] User X connected` in backend logs).
+5. Enable desktop notifications in one browser: the in-app banner offers
+   **Enable desktop notifications**; clicking it must set Chrome permission to
+   `granted` on the HTTPS origin. If it was previously denied, reset it in
+   `chrome://settings/content/notifications` and reload.
+6. From the other user, trigger a ticket event (assign/status/update) → verify:
+   - in-app toast appears;
+   - unread count increments;
+   - a native Chrome desktop notification appears with title/body such as
+     `Ticket assigned #…`;
+   - clicking the native notification marks that notification read and opens
+     `/ticket/{id}`.
+7. Trigger a project/task event → verify the same native toast/click behavior
+   except the click opens `/projects`. The emitted payload must include
+   `notificationId`, and the DB row must have `ticket_id = NULL`:
+   ```sql
+   SELECT id, user_id, ticket_id, message
+   FROM notifications
+   ORDER BY id DESC
+   LIMIT 10;
+   ```
+8. Create a project, add member + observer:
    - member can drag a card, observer cannot;
    - card shows “Last moved by …”, timeline shows the actor.
-6. Verify `/api/notifications` unread count and mark-as-read.
-7. Check `event_outbox` drain:
-   ```sql
-   SELECT count(*) FROM event_outbox WHERE processed_at IS NULL;
-   ```
-   should stay near zero and *not* produce duplicate notification rows.
-8. `pm2 logs tasknest-api --lines 100` — no migration/`JWT_SECRET` errors.
-9. Admin panel → Departments: toggle one department OFF; it must disappear from
-   non-admin department dropdowns/project directory but stay visible in the
-   admin list, and its existing tickets must remain visible. Toggle it back ON.
+9. Verify `/api/notifications` unread count and mark-as-read still work.
+10. Check `event_outbox` drain:
+    ```sql
+    SELECT count(*) FROM event_outbox WHERE processed_at IS NULL;
+    ```
+    It should stay near zero and *not* produce duplicate notification rows even
+    with `WORKERS > 1`.
+11. `pm2 logs tasknest-api --lines 100` — no migration/`JWT_SECRET` errors.
+12. Admin panel → Departments: toggle one department OFF; it must disappear from
+    non-admin department dropdowns/project directory but stay visible in the
+    admin list, and its existing tickets must remain visible. Toggle it back ON.
 
 Rollback: restore the DB dump, put the previous backend folder back,
 `pm2 reload`, restore the previous web root.
 
 ---
 
-## 7. Known issues in this build (fix before/right after deploy)
+## 7. Open issues to keep on radar
 
-These are not deployment blockers but are in the code being shipped:
+These are not deployment blockers but are still present in this code:
 
-1. **Duplicate outbox processing in cluster mode.** `socket.js:96` starts the
-   outbox processor in every worker, and `getUnprocessedOutbox` has no
-   `FOR UPDATE SKIP LOCKED` / claim step. With `WORKERS > 1`, the same outbox
-   row can create duplicate notifications/toasts. Short-term: run with
-   `WORKERS=1`; proper fix: atomic claim or start the processor in one process
-   only.
-2. **“Last moved by” shows the oldest log.** `projects.repository.js`
+1. **“Last moved by” shows the oldest log.** `projects.repository.js`
    `updateTask` takes `latest[0]` from `getTaskLogs`, which orders ascending.
    Query `ORDER BY created_at DESC LIMIT 1`.
-3. **Project-linked ticket moves can 403.** `ProjectTaskBoard` moves tickets
+2. **Project-linked ticket moves can 403.** `ProjectTaskBoard` moves tickets
    while ticket-module `_assertProjectTaskManager` / `isProjectTeamMember`
    still enforce ticket rules; align project-context authorization.
-4. **No native Chrome notification is created.** Only in-app toasts exist;
-   add `html.Notification(...)` on qualifying assigned/department events
-   (and project-task events need notification rows + `notificationId`).
-5. **Rate limiting behind a proxy.** `app.js` never sets `trust proxy`, so
-   express-rate-limit sees the nginx/IIS IP and applies one shared bucket —
-   add `app.set('trust proxy', 1)` when behind a reverse proxy.
+
+### Resolved in this build (do not re-add as known issues)
+
+- **Duplicate outbox processing in cluster mode** — `claimUnprocessedOutbox()`
+  uses a transaction with `FOR UPDATE SKIP LOCKED`; the claim is committed only
+  after fan-out and `processed_at` are written. Safe with `WORKERS > 1`.
+- **No native Chrome notification** — `html.Notification(...)` now fires for
+  ticket and project/task events that carry `notificationId`. Native click
+  marks the notification read and opens `/ticket/{id}` or `/projects`. The
+  permission banner requests permission only from a user gesture, and the icon
+  is the HTTPS-served `/icons/Icon-192.png`.
+- **Rate limiting behind a proxy** — `app.js` sets `app.set('trust proxy', 1)`;
+  the proxy must forward `X-Forwarded-For`.

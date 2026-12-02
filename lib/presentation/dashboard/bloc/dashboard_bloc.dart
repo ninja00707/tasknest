@@ -22,6 +22,10 @@ class DashboardBloc extends Bloc<DashboardEvent, DashboardState> {
   StreamSubscription<Map<String, dynamic>>? _notifSub;
   bool _socketInitialized = false;
 
+  /// Monotonic id for filter requests. Bloc handles events concurrently, so a
+  /// slow older search must never overwrite the newest typed query.
+  int _filterRequestId = 0;
+
   DashboardBloc(this._dataSource) : super(DashboardInitial()) {
     on<LoadDashboard>(_onLoad);
     on<FilterTickets>(_onFilter);
@@ -539,6 +543,7 @@ class DashboardBloc extends Bloc<DashboardEvent, DashboardState> {
     Emitter<DashboardState> emit,
   ) async {
     final prev = _getLoadedState();
+    final requestId = ++_filterRequestId;
 
     // `null` means "keep the current value". Use a clear* flag for a real reset.
     final clear = event.clearFilters;
@@ -562,7 +567,20 @@ class DashboardBloc extends Bloc<DashboardEvent, DashboardState> {
         : (event.overdueOnly ?? prev.filterOverdueOnly);
     final search = clear ? null : (event.search ?? prev.filterSearch);
 
-    emit(prev.copyWith(insightsLoading: true));
+    // Put the NEW filter values in the loading state too. Otherwise every
+    // keystroke briefly emits the old search and the text field is overwritten
+    // mid-type; it also lets a following filter event build on this one.
+    emit(prev.copyWith(
+      filterStatus: status,
+      filterPriority: priority,
+      filterTeam: teamOnly,
+      filterDepartmentId: departmentId,
+      filterCreatedFrom: createdFrom,
+      filterCreatedTo: createdTo,
+      filterOverdueOnly: overdueOnly,
+      filterSearch: search,
+      insightsLoading: true,
+    ));
     try {
       final result = await _dataSource.filterTickets(
         status: status,
@@ -585,6 +603,9 @@ class DashboardBloc extends Bloc<DashboardEvent, DashboardState> {
         createdTo: createdTo,
         overdueOnly: overdueOnly,
       );
+      // A newer keystroke/filter has superseded this request — drop its result.
+      if (requestId != _filterRequestId) return;
+
       emit(
         prev.copyWith(
           tickets: result.tickets,
@@ -603,6 +624,7 @@ class DashboardBloc extends Bloc<DashboardEvent, DashboardState> {
         ),
       );
     } catch (e) {
+      if (requestId != _filterRequestId) return;
       emit(prev.copyWith(insightsLoading: false));
       emit(DashboardError(_getFriendlyErrorMessage(e)));
     }

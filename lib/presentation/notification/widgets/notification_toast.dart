@@ -33,6 +33,13 @@ class LiveNotificationShell extends StatelessWidget {
         return Icons.notifications_outlined;
       case 'TICKET_UPDATED':
         return Icons.edit_outlined;
+      case 'PROJECT_CREATED':
+        return Icons.add_task_rounded;
+      case 'PROJECT_UPDATED':
+      case 'PROJECT_DELETED':
+        return Icons.folder_open_rounded;
+      case 'PROJECT_TASK_UPDATED':
+        return Icons.checklist_rounded;
       default:
         return Icons.circle;
     }
@@ -60,6 +67,14 @@ class LiveNotificationShell extends StatelessWidget {
         return ThemeColors.unifiedPrimary;
       case 'TICKET_UPDATED':
         return ThemeColors.unifiedInfo;
+      case 'PROJECT_CREATED':
+        return ThemeColors.unifiedSuccess;
+      case 'PROJECT_UPDATED':
+        return ThemeColors.unifiedPrimary;
+      case 'PROJECT_DELETED':
+        return ThemeColors.unifiedDanger;
+      case 'PROJECT_TASK_UPDATED':
+        return ThemeColors.unifiedAccent;
       default:
         return ThemeColors.unifiedTextMuted;
     }
@@ -70,34 +85,7 @@ class LiveNotificationShell extends StatelessWidget {
     return Stack(
       children: [
         child,
-        if (html.Notification.permission == 'default')
-          Positioned(
-            top: 0,
-            left: 0,
-            right: 0,
-            child: Material(
-              child: InkWell(
-                onTap: () => html.Notification.requestPermission(),
-                child: Container(
-                  color: ThemeColors.unifiedPrimary,
-                  padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 10),
-                  child: const Row(
-                    children: [
-                      Icon(Icons.notifications_active, color: Colors.white, size: 18),
-                      SizedBox(width: 8),
-                      Expanded(
-                        child: Text(
-                          'Enable desktop notifications for real-time updates',
-                          style: TextStyle(color: Colors.white, fontSize: 13),
-                        ),
-                      ),
-                      Icon(Icons.chevron_right, color: Colors.white, size: 18),
-                    ],
-                  ),
-                ),
-              ),
-            ),
-          ),
+        const _PermissionBanner(),
         BlocBuilder<NotificationBloc, NotificationState>(
           buildWhen: (prev, curr) => prev != curr,
           builder: (context, state) {
@@ -134,6 +122,124 @@ class LiveNotificationShell extends StatelessWidget {
           ),
         ),
       ],
+    );
+  }
+}
+
+class _PermissionBanner extends StatefulWidget {
+  const _PermissionBanner();
+
+  @override
+  State<_PermissionBanner> createState() => _PermissionBannerState();
+}
+
+class _PermissionBannerState extends State<_PermissionBanner> {
+  String _permission = 'default';
+
+  @override
+  void initState() {
+    super.initState();
+    _readPermission();
+  }
+
+  bool _supported() {
+    try {
+      return html.Notification.supported;
+    } catch (_) {
+      return false;
+    }
+  }
+
+  void _readPermission() {
+    if (!_supported()) return;
+    try {
+      final permission = html.Notification.permission ?? 'default';
+      if (!mounted) return;
+      setState(() => _permission = permission);
+    } catch (_) {}
+  }
+
+  /// Chrome only exposes the Notification API on secure origins: HTTPS,
+  /// localhost and 127.0.0.1. The browser property also reflects an enterprise
+  /// policy that marks an internal HTTP origin as trustworthy, so use it when
+  /// available instead of guessing from the URL scheme.
+  bool _isSecureContext() {
+    try {
+      final secure = html.window.isSecureContext;
+      if (secure != null) return secure;
+
+      final protocol = html.window.location.protocol;
+      final host = html.window.location.hostname;
+      final isLocalHost = host == 'localhost' ||
+          host == '127.0.0.1' ||
+          host == '::1' ||
+          host == '[::1]';
+      return protocol == 'https:' || isLocalHost;
+    } catch (_) {
+      return true;
+    }
+  }
+
+  Future<void> _requestPermission() async {
+    try {
+      await html.Notification.requestPermission();
+      _readPermission();
+    } catch (_) {}
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    if (!_supported() || _permission == 'granted') {
+      return const SizedBox.shrink();
+    }
+
+    final insecure = !_isSecureContext();
+    final blocked = _permission == 'denied';
+    final canRequest = !insecure && !blocked;
+
+    final color = insecure
+        ? ThemeColors.unifiedWarning
+        : blocked
+            ? ThemeColors.unifiedDanger
+            : ThemeColors.unifiedPrimary;
+
+    final message = insecure
+        ? 'Browser notifications require HTTPS. In-app alerts are still active.'
+        : blocked
+            ? 'Desktop notifications are blocked. Allow them in Chrome site settings.'
+            : 'Enable desktop notifications for real-time updates';
+
+    return Positioned(
+      top: 0,
+      left: 0,
+      right: 0,
+      child: Material(
+        color: color,
+        child: InkWell(
+          onTap: canRequest ? _requestPermission : null,
+          child: Padding(
+            padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 10),
+            child: Row(
+              children: [
+                Icon(
+                  insecure ? Icons.lock_outline : Icons.notifications_active,
+                  color: Colors.white,
+                  size: 18,
+                ),
+                const SizedBox(width: 8),
+                Expanded(
+                  child: Text(
+                    message,
+                    style: const TextStyle(color: Colors.white, fontSize: 13),
+                  ),
+                ),
+                if (canRequest)
+                  const Icon(Icons.chevron_right, color: Colors.white, size: 18),
+              ],
+            ),
+          ),
+        ),
+      ),
     );
   }
 }

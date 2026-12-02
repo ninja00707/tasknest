@@ -25,14 +25,22 @@ class OutboxProcessor {
 
   async _tick() {
     if (!this.running) return;
+    let claimed = null;
     try {
-      const rows = await ticketRepo.getUnprocessedOutbox(BATCH_SIZE);
-      if (rows.length > 0) {
-        console.log(`[Outbox] Processing ${rows.length} event(s)`);
-        await this._processBatch(rows);
+      claimed = await ticketRepo.claimUnprocessedOutbox(BATCH_SIZE);
+      if (claimed.rows.length > 0) {
+        console.log(`[Outbox] Processing ${claimed.rows.length} event(s)`);
+        const processedIds = await this._processBatch(claimed.rows);
+        if (processedIds.length > 0) {
+          await ticketRepo.markOutboxProcessed(processedIds, claimed.client);
+        }
       }
+      await ticketRepo.commitOutbox(claimed.client);
     } catch (err) {
+      if (claimed?.client) await ticketRepo.rollbackOutbox(claimed.client);
       console.error('[Outbox] Tick error:', err.message);
+    } finally {
+      if (claimed?.client) claimed.client.release();
     }
     if (this.running) {
       this.timer = setTimeout(() => this._tick(), POLL_INTERVAL_MS);
@@ -51,9 +59,7 @@ class OutboxProcessor {
       }
     }
 
-    if (processedIds.length > 0) {
-      await ticketRepo.markOutboxProcessed(processedIds);
-    }
+    return processedIds;
   }
 
   async _processRow(row) {

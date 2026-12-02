@@ -82,11 +82,11 @@ class TicketRealtimeRepository {
   bool _isDuplicate(SocketEvent event) {
     final data = event.data;
     if (data is! Map) return false;
-    final ticketId = data['ticketId'];
-    if (ticketId == null) return false;
+    final eventId = data['ticketId'] ?? data['projectId'];
+    if (eventId == null) return false;
 
     final eventType = data['event'] ?? event.type;
-    final key = '$ticketId:$eventType';
+    final key = '$eventId:$eventType';
     final now = DateTime.now();
     final hasNotification = data['notificationId'] != null;
 
@@ -189,6 +189,10 @@ class TicketRealtimeRepository {
     'TICKET_UPDATED',
     'TICKET_CLOSED',
     'TICKET_CHILD_UPDATED',
+    'PROJECT_CREATED',
+    'PROJECT_UPDATED',
+    'PROJECT_DELETED',
+    'PROJECT_TASK_UPDATED',
     'COMMENT_ADDED',
     'SUB_TICKET_CREATED',
     'SUB_TICKET_ASSIGNED',

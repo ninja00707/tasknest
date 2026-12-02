@@ -74,6 +74,55 @@ class SocketHelper {
     }
   }
 
+  // Non-ticket events (projects/tasks) use the same notification pipeline but
+  // have no ticket row to reference, so notifications.ticket_id stays NULL.
+  async emitNonTicket(eventType, userIds, message, payload = {}, skipUserIds = []) {
+    if (!this.io) return;
+
+    const skip = new Set(skipUserIds.map(id => Number(id)));
+    const targets = [...new Set(userIds.map(id => Number(id)))]
+      .filter(id => Number.isFinite(id) && !skip.has(id));
+
+    let notifications = [];
+    if (targets.length > 0) {
+      try {
+        notifications = await ticketRepo.createNotifications(targets, null, message);
+      } catch (err) {
+        console.error(`[SocketHelper] Failed to create ${eventType} notifications:`, err.message);
+      }
+    }
+
+    const data = {
+      ...payload,
+      event: eventType,
+      message,
+      createdAt: new Date().toISOString(),
+    };
+
+    const notifMap = {};
+    for (const n of notifications) notifMap[n.user_id] = n;
+
+    for (const userId of targets) {
+      const notif = notifMap[userId];
+      this.io.to(`user_${userId}`).emit(eventType, {
+        ...data,
+        notificationId: notif?.id || null,
+        createdAt: notif?.created_at || data.createdAt,
+      });
+    }
+
+    if (targets.length > 0) {
+      try {
+        const counts = await ticketRepo.getUnreadCounts(targets);
+        for (const userId of targets) {
+          this.io.to(`user_${userId}`).emit('NOTIFICATION_COUNT', { count: counts[userId] ?? 0 });
+        }
+      } catch (err) {
+        console.error(`[SocketHelper] Failed to get unread counts:`, err.message);
+      }
+    }
+  }
+
 }
 
 module.exports = new SocketHelper();

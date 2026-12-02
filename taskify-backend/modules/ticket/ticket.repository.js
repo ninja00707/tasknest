@@ -314,9 +314,34 @@ class TicketRepository {
       whereClause += ` AND t.priority = $${params.length}`;
     }
     if (search) {
-      params.push(`%${search}%`);
-      const searchParam = `$${params.length}`;
-      whereClause += ` AND (t.ticket_number::text ILIKE ${searchParam} OR t.title ILIKE ${searchParam} OR t.description ILIKE ${searchParam})`;
+      // Match every word separately, so "arsalan khan" still finds a person
+      // whose name is stored as "Muhammad Arsalan Khan". Each term can match
+      // the ticket itself, its creator/assignee, or its department.
+      const terms = String(search)
+        .trim()
+        .split(/\s+/)
+        .filter(Boolean)
+        .slice(0, 8);
+
+      for (const term of terms) {
+        params.push(`%${term}%`);
+        const searchParam = `$${params.length}`;
+        whereClause += ` AND (
+          t.ticket_number::text ILIKE ${searchParam}
+          OR t.title ILIKE ${searchParam}
+          OR t.description ILIKE ${searchParam}
+          OR EXISTS (
+            SELECT 1 FROM users su
+            WHERE su.id IN (t.created_by_id, t.assigned_to_id)
+              AND (su.name ILIKE ${searchParam} OR su.email ILIKE ${searchParam})
+          )
+          OR EXISTS (
+            SELECT 1 FROM departments sd
+            WHERE sd.id IN (t.assigned_dept_id, t.created_by_dept)
+              AND (sd.name ILIKE ${searchParam} OR sd.code ILIKE ${searchParam})
+          )
+        )`;
+      }
     }
 
     // Sender department — "which department sent this ticket?"
@@ -1774,7 +1799,10 @@ class TicketRepository {
     // De-duplicate: skip users who already have an unread notification with same (ticket_id, message)
     const existing = await pool.query(`
       SELECT DISTINCT user_id FROM notifications
-      WHERE user_id = ANY($1) AND ticket_id = $2 AND message = $3 AND is_read = FALSE
+      WHERE user_id = ANY($1)
+        AND ticket_id IS NOT DISTINCT FROM $2
+        AND message = $3
+        AND is_read = FALSE
     `, [userIds, ticketId, message]);
     const existingSet = new Set(existing.rows.map(r => r.user_id));
     const filtered = userIds.filter(id => !existingSet.has(id));
@@ -2671,9 +2699,42 @@ class TicketRepository {
     return result.rows;
   }
 
-  async markOutboxProcessed(ids) {
+  // Claim a batch atomically. The row locks stay held until commit/rollback,
+  // so only one worker can emit notifications for a given outbox event even
+  // when PM2/cluster starts several pollers. No extra column is required.
+  async claimUnprocessedOutbox(limit = 50) {
+    const client = await pool.connect();
+    try {
+      await client.query('BEGIN');
+      const result = await client.query(`
+        SELECT id, event_type, ticket_id, parent_ticket_id, payload, version, created_at
+        FROM event_outbox
+        WHERE processed_at IS NULL
+        ORDER BY created_at ASC
+        LIMIT $1
+        FOR UPDATE SKIP LOCKED
+      `, [limit]);
+      return { client, rows: result.rows };
+    } catch (err) {
+      try { await client.query('ROLLBACK'); } catch (_) {}
+      client.release();
+      throw err;
+    }
+  }
+
+  async commitOutbox(client) {
+    if (!client) return;
+    await client.query('COMMIT');
+  }
+
+  async rollbackOutbox(client) {
+    if (!client) return;
+    try { await client.query('ROLLBACK'); } catch (_) {}
+  }
+
+  async markOutboxProcessed(ids, client = pool) {
     if (!ids.length) return;
-    await pool.query(`
+    await client.query(`
       UPDATE event_outbox SET processed_at = now()
       WHERE id = ANY($1::bigint[])
     `, [ids]);

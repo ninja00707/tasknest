@@ -27,13 +27,50 @@ class ProjectService {
     try {
       const userIds = await projectRepo.getProjectUsers(projectId);
       if (!socketHelper.io) return;
-      const data = { ...payload, projectId, event, createdAt: new Date().toISOString() };
-      for (const userId of userIds) {
-        socketHelper.io.to(`user_${userId}`).emit(event, data);
-      }
+
+      const message = this._projectMessage(event, payload);
+      const data = {
+        ...payload,
+        projectId,
+        event,
+        message,
+        createdAt: new Date().toISOString(),
+      };
+      const actorId = payload?.actor?.id;
+      await socketHelper.emitNonTicket(
+        event,
+        userIds,
+        message,
+        data,
+        actorId ? [actorId] : []
+      );
+
+      // Keep the generic stream for any project-board subscribers that do not
+      // need a notification row of their own.
       socketHelper.io.emit('PROJECT_EVENTS', data);
     } catch (err) {
       console.error(`[Projects] Realtime emit failed:`, err.message);
+    }
+  }
+
+  _projectMessage(event, payload) {
+    if (payload?.message) return payload.message;
+    const projectName = payload?.project?.name || payload?.projectName || '';
+    const suffix = projectName ? ` ${projectName}` : '';
+
+    switch (event) {
+      case 'PROJECT_CREATED':
+        return `New project created${suffix}`;
+      case 'PROJECT_UPDATED':
+        return `Project updated${suffix}`;
+      case 'PROJECT_DELETED':
+        return `Project deleted${suffix}`;
+      case 'PROJECT_TASK_UPDATED':
+        if (payload?.deleted) return `Task deleted${suffix}`;
+        if (payload?.comment) return `New task comment${suffix}`;
+        return `Project task updated${suffix}`;
+      default:
+        return 'Project update';
     }
   }
 
@@ -268,7 +305,12 @@ class ProjectService {
     const task = await projectRepo.getTask(taskId);
     if (!task || Number(task.project_id) !== Number(projectId)) this._throw(404, 'Task not found');
     await projectRepo.deleteTask(taskId);
-    await this._emit(projectId, 'PROJECT_TASK_UPDATED', { taskId, deleted: true, actor: { id: user.id, name: user.name } });
+    await this._emit(projectId, 'PROJECT_TASK_UPDATED', {
+      taskId,
+      deleted: true,
+      projectName: project.name,
+      actor: { id: user.id, name: user.name },
+    });
     return { ok: true };
   }
 

@@ -1,0 +1,2 @@
+[Queue] Redis unavailable, using in-process queue
+[Cache] Redis unavailable, using in-memory cache

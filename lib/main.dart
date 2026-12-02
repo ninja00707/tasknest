@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_bloc/flutter_bloc.dart';
+import 'package:tasknest/env.dart';
 import 'package:tasknest/injection.dart';
 import 'package:tasknest/domain/repositories_impl/ticket_impl/ticket_impl.dart';
 import 'package:tasknest/domain/repositories_impl/project_impl/project_impl.dart';
@@ -17,6 +18,7 @@ import 'package:tasknest/presentation/login/bloc/login_bloc.dart' show AuthBloc;
 
 void main() {
   WidgetsFlutterBinding.ensureInitialized();
+  // Env.isLive = true; // force live mode
   setPathUrlStrategy();
   initDependencies();
 

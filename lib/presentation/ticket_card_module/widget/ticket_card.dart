@@ -50,6 +50,15 @@ class TicketCard extends StatelessWidget {
     return 'Last updated by $name - $action';
   }
 
+  String _originDeptCode(TicketModel t) =>
+      t.createdByDeptCode.isNotEmpty ? t.createdByDeptCode : '??';
+
+  String _ticketOwnerName(TicketModel t) {
+    final assigned = (t.assignedToName ?? '').trim();
+    if (assigned.isNotEmpty) return assigned;
+    return t.createdByName.isNotEmpty ? t.createdByName : 'Unassigned';
+  }
+
   Widget _buildCard(BuildContext context, bool pulseActive) {
     final t = ticket;
     final statusColor = CommonStatus.ticketStatusColor(t.status);
@@ -290,38 +299,56 @@ class TicketCard extends StatelessWidget {
                       const SizedBox(height: 8),
                     ],
 
-                    // ── Footer: dept/assignee meta ── actions ──
+                    // ── Footer: master card shows only origin dept + creator ──
                     Row(
                       children: [
                         if (!t.isSubTicket)
                           Expanded(
-                            child: Wrap(
-                              spacing: 6,
-                              runSpacing: 4,
-                              crossAxisAlignment: WrapCrossAlignment.center,
+                            child: Row(
                               children: [
-                                if (t.createdByDeptCode.isNotEmpty)
-                                  Tooltip(
-                                    message: t.createdByDeptName.isNotEmpty
-                                        ? 'Sent by ${t.createdByDeptName}'
-                                        : 'Sent by ${t.createdByDeptCode}',
-                                    child: MetaChip(
-                                      icon: Icons.send_rounded,
-                                      iconColor: ThemeColors.unifiedAccent,
-                                      label: t.createdByDeptCode,
+                                Icon(
+                                  Icons.arrow_forward_rounded,
+                                  size: 11,
+                                  color: ThemeColors.unifiedSecondary,
+                                ),
+                                const SizedBox(width: 3),
+                                Flexible(
+                                  child: Tooltip(
+                                    message: _originDeptCode(t),
+                                    child: Text(
+                                      _originDeptCode(t),
+                                      maxLines: 1,
+                                      overflow: TextOverflow.ellipsis,
+                                      style: const TextStyle(
+                                        fontSize: 10.5,
+                                        fontWeight: FontWeight.w700,
+                                        color: ThemeColors.unifiedTextMuted,
+                                      ),
                                     ),
                                   ),
-                                MetaChip(
-                                  icon: Icons.arrow_forward_rounded,
-                                  iconColor: ThemeColors.unifiedSecondary,
-                                  label: t.assignedDeptCode,
                                 ),
-                                if (t.assignedToName != null)
-                                  MetaChip(
-                                    icon: Icons.person_outline_rounded,
-                                    iconColor: ThemeColors.unifiedTextMuted,
-                                    label: t.assignedToName!,
+                                const SizedBox(width: 8),
+                                Icon(
+                                  Icons.person_outline_rounded,
+                                  size: 11,
+                                  color: ThemeColors.unifiedTextMuted,
+                                ),
+                                const SizedBox(width: 3),
+                                Flexible(
+                                  child: Tooltip(
+                                    message: _ticketOwnerName(t),
+                                    child: Text(
+                                      _ticketOwnerName(t),
+                                      maxLines: 1,
+                                      overflow: TextOverflow.ellipsis,
+                                      style: const TextStyle(
+                                        fontSize: 10.5,
+                                        fontWeight: FontWeight.w600,
+                                        color: ThemeColors.unifiedTextMuted,
+                                      ),
+                                    ),
                                   ),
+                                ),
                               ],
                             ),
                           )

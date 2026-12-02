@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:html' as html;
 import 'package:equatable/equatable.dart';
 import 'package:flutter_bloc/flutter_bloc.dart';
 import 'package:tasknest/data/repositories/ticket/ticket_realtime_repository.dart';
@@ -91,6 +92,7 @@ class NotificationBloc extends Bloc<NotificationEvent, NotificationState> {
   bool _socketInitialized = false;
   int _toastIdSeq = 0;
   final Set<int> _recentNotificationIds = {};
+  final Map<String, DateTime> _recentDesktopNotifications = {};
 
   NotificationBloc(this._repo) : super(NotificationInitial()) {
     on<LoadNotifications>(_onLoad);
@@ -173,6 +175,7 @@ class NotificationBloc extends Bloc<NotificationEvent, NotificationState> {
   }
 
   void _onSocketNotification(SocketNotificationReceived event, Emitter<NotificationState> emit) {
+    _showDesktopNotification(event.type, event.data);
     final id = ++_toastIdSeq;
     final toast = ToastData(
       id: id,
@@ -205,6 +208,83 @@ class NotificationBloc extends Bloc<NotificationEvent, NotificationState> {
     }
   }
 
+  bool _canShowDesktopNotification() {
+    try {
+      return html.Notification.supported &&
+          html.Notification.permission == 'granted';
+    } catch (_) {
+      return false;
+    }
+  }
+
+  void _showDesktopNotification(String type, Map<String, dynamic> data) {
+    if (!_canShowDesktopNotification()) return;
+
+    final message = (data['message'] as String? ?? '').trim();
+    if (message.isEmpty) return;
+
+    final eventKey = data['notificationId'] ?? data['ticketId'] ?? data['projectId'] ?? '';
+    final dedupeKey = '$type:$eventKey:$message';
+    final now = DateTime.now();
+    final last = _recentDesktopNotifications[dedupeKey];
+    if (last != null && now.difference(last) < const Duration(seconds: 4)) return;
+
+    _recentDesktopNotifications[dedupeKey] = now;
+    if (_recentDesktopNotifications.length > 60) {
+      _recentDesktopNotifications.removeWhere(
+        (_, seenAt) => now.difference(seenAt) > const Duration(seconds: 10),
+      );
+    }
+
+    final ticketNumber = data['ticketNumber']?.toString() ?? '';
+    final title = ticketNumber.isNotEmpty
+        ? '${_desktopTitle(type)} #$ticketNumber'
+        : _desktopTitle(type);
+    final tag = 'tasknest-$type-$eventKey';
+
+    try {
+      final notification = html.Notification(
+        title,
+        body: message,
+        icon: '/icons/Icon-192.png',
+        tag: tag,
+      );
+      notification.onClick.listen((_) {
+        final notifId = int.tryParse(data['notificationId']?.toString() ?? '');
+        if (notifId != null) {
+          _repo.markAsRead(ids: [notifId]).catchError((_) => 0);
+        }
+        final target = _desktopTarget(type, data);
+        if (target != null) html.window.location.href = target;
+      });
+    } catch (_) {
+      // Insecure origins or browsers without Notification support simply keep
+      // the in-app toast.
+    }
+  }
+
+  String _desktopTitle(String type) {
+    switch (type) {
+      case 'PROJECT_CREATED':
+        return 'New project';
+      case 'PROJECT_UPDATED':
+        return 'Project update';
+      case 'PROJECT_DELETED':
+        return 'Project deleted';
+      case 'PROJECT_TASK_UPDATED':
+        return 'Project task';
+      default:
+        return _labelFor(type);
+    }
+  }
+
+  String? _desktopTarget(String type, Map<String, dynamic> data) {
+    final ticketId = data['ticketId'];
+    if (ticketId != null) return '/ticket/$ticketId';
+    if (type.startsWith('PROJECT')) return '/projects';
+    return null;
+  }
+
   String _labelFor(String type) {
     switch (type) {
       case 'TICKET_CREATED': return 'New ticket created';
@@ -219,6 +299,10 @@ class NotificationBloc extends Bloc<NotificationEvent, NotificationState> {
       case 'COMMENT_ADDED': return 'New comment added';
       case 'NOTIFICATION': return 'New notification';
       case 'TICKET_UPDATED': return 'Ticket details updated';
+      case 'PROJECT_CREATED': return 'New project';
+      case 'PROJECT_UPDATED': return 'Project updated';
+      case 'PROJECT_DELETED': return 'Project deleted';
+      case 'PROJECT_TASK_UPDATED': return 'Project task updated';
       default: return type;
     }
   }

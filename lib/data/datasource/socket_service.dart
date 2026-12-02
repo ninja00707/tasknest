@@ -161,6 +161,22 @@ class SocketService {
       _eventController.add(SocketEvent('DISPUTE_UPDATED', data));
     });
 
+    _socket!.on('PROJECT_CREATED', (data) {
+      _eventController.add(SocketEvent('PROJECT_CREATED', data));
+    });
+
+    _socket!.on('PROJECT_UPDATED', (data) {
+      _eventController.add(SocketEvent('PROJECT_UPDATED', data));
+    });
+
+    _socket!.on('PROJECT_DELETED', (data) {
+      _eventController.add(SocketEvent('PROJECT_DELETED', data));
+    });
+
+    _socket!.on('PROJECT_TASK_UPDATED', (data) {
+      _eventController.add(SocketEvent('PROJECT_TASK_UPDATED', data));
+    });
+
     _socket!.connect();
   }
 

@@ -55,6 +55,7 @@ async function setupSocketIO(server, isWorker = false) {
     try {
       const decoded = jwt.verify(token, process.env.JWT_SECRET);
       socket.userId = decoded.id;
+      socket.departmentId = decoded.department_id;
       next();
     } catch {
       return next(new Error('Invalid token'));

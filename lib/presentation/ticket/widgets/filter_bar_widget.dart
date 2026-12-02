@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:flutter/material.dart';
 import 'package:flutter_bloc/flutter_bloc.dart';
 import 'package:tasknest/core/constant/common_status.dart';
@@ -26,6 +28,12 @@ class FilterBarWidget extends StatefulWidget {
 
 class _FilterBarWidgetState extends State<FilterBarWidget> {
   late final TextEditingController _searchController;
+  Timer? _searchDebounce;
+
+  /// True while the user has typed something newer than the last query we
+  /// dispatched. In that window the text field is the source of truth and
+  /// server state must not overwrite it.
+  bool _hasUnsentSearch = false;
 
   DashboardLoaded get s => widget.state;
 
@@ -37,6 +45,7 @@ class _FilterBarWidgetState extends State<FilterBarWidget> {
 
   @override
   void dispose() {
+    _searchDebounce?.cancel();
     _searchController.dispose();
     super.dispose();
   }
@@ -44,11 +53,36 @@ class _FilterBarWidgetState extends State<FilterBarWidget> {
   @override
   void didUpdateWidget(covariant FilterBarWidget oldWidget) {
     super.didUpdateWidget(oldWidget);
+    if (_hasUnsentSearch) return;
+
     final next = s.filterSearch ?? '';
     if (_searchController.text != next) {
       // Clear filters changes search in the bloc; keep the field in sync.
       _searchController.text = next;
     }
+  }
+
+  void _onSearchChanged(String value) {
+    setState(() {});
+    _hasUnsentSearch = true;
+
+    // Debounce so typing "arsalan" sends one request for the whole word, not
+    // seven concurrent requests whose responses can arrive out of order.
+    _searchDebounce?.cancel();
+    _searchDebounce = Timer(const Duration(milliseconds: 300), () {
+      if (!mounted) return;
+      final query = _searchController.text;
+      _hasUnsentSearch = false;
+      _dispatch(FilterTickets(search: query));
+    });
+  }
+
+  void _clearSearch() {
+    _searchDebounce?.cancel();
+    _hasUnsentSearch = false;
+    _searchController.clear();
+    setState(() {});
+    _dispatch(const FilterTickets(search: ''));
   }
 
   int get _activeFilterCount {
@@ -117,15 +151,8 @@ class _FilterBarWidgetState extends State<FilterBarWidget> {
                   const SizedBox(height: 14),
                   _SearchField(
                     controller: _searchController,
-                    onChanged: (value) {
-                      setState(() {});
-                      _dispatch(FilterTickets(search: value));
-                    },
-                    onClear: () {
-                      _searchController.clear();
-                      setState(() {});
-                      _dispatch(const FilterTickets(search: ''));
-                    },
+                    onChanged: _onSearchChanged,
+                    onClear: _clearSearch,
                   ),
                   const SizedBox(height: 16),
 
