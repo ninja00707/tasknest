@@ -81,6 +81,20 @@ class SocketService {
       _isConnected = false;
       _connecting = false;
       print('[Socket] Disconnected: $reason');
+      // Server-initiated disconnects (e.g. the 30-min idle timer calls
+      // disconnect(true) after emitting IDLE_DISCONNECT) are NOT auto-
+      // reconnected by socket.io. Reconnect so realtime keeps working without
+      // a full page reload.
+      if (reason == 'io server disconnect') {
+        Future.delayed(const Duration(seconds: 2), () {
+          final socket = _socket;
+          if (socket != null && !_isConnected) {
+            try {
+              socket.connect();
+            } catch (_) {}
+          }
+        });
+      }
     });
 
     _socket!.onConnectError((err) {

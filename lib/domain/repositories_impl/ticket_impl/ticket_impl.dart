@@ -6,6 +6,8 @@ import 'package:tasknest/presentation/disputes/models/dispute_model.dart';
 import 'package:tasknest/presentation/notification/models/notification_model.dart';
 import 'package:tasknest/data/datasource/ticketdatasource/ticket_remote_data_source.dart';
 import 'package:tasknest/data/repositories/ticket/ticket_repository.dart';
+import 'package:tasknest/presentation/analytics/models/kpi_scorecard_model.dart';
+import 'package:tasknest/presentation/analytics/models/team_analytics_model.dart';
 import 'package:tasknest/presentation/ticket/model/ticketmodel.dart';
 import 'package:injectable/injectable.dart';
 
@@ -273,6 +275,13 @@ class TicketRepositoryImpl implements TicketRepository {
 
   @override
   Future<List<dynamic>> getOrganizationAnalytics() => _ticketDs.getOrganizationAnalytics();
+
+  @override
+  Future<TeamAnalytics> getTeamAnalytics() => _ticketDs.getTeamAnalytics();
+
+  @override
+  Future<KpiScorecard> getKpiScorecard({int days = 90}) =>
+      _ticketDs.getKpiScorecard(days: days);
 
   @override
   Future<void> addComment(int ticketId, String message) => _ticketDs.addComment(ticketId, message);

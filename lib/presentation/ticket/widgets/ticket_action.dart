@@ -43,9 +43,11 @@ class TicketActions extends StatelessWidget {
     return Row(
       mainAxisSize: MainAxisSize.min,
       children: [
-        // 1. Self Assign: Only if unassigned and in my dept
+        // 1. Self Assign: Only if unassigned and in my dept.
+        //    CEO never self-assigns (backend rejects it explicitly).
         if (ticket.isOpen &&
             !ticket.isManagementDisabled &&
+            !isCeo &&
             isUnassigned &&
             isAssignedToMyDept &&
             !hasUnfinalizedSubs)

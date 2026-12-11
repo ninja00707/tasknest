@@ -329,13 +329,37 @@ exports.updateTicket = async (id, updates) => {
 };
 
 exports.deleteTicket = async (id) => {
-  await Promise.all([
-    pool.query('DELETE FROM ticket_comments WHERE ticket_id = $1', [id]),
-    pool.query('DELETE FROM ticket_logs WHERE ticket_id = $1', [id]),
-    pool.query('DELETE FROM notifications WHERE ticket_id = $1', [id]),
-    pool.query('DELETE FROM sub_ticket_departments WHERE ticket_id = $1', [id]),
-    pool.query('DELETE FROM tickets WHERE id = $1', [id]),
-  ]);
+  const client = await pool.connect();
+  try {
+    await client.query('BEGIN');
+
+    // notifications.ticket_id has no ON DELETE CASCADE, so remove them for the
+    // ticket AND every descendant before deleting the tree. (Children are
+    // removed by the parent_ticket_id self-cascade.)
+    await client.query(
+      `WITH RECURSIVE tree AS (
+         SELECT id FROM tickets WHERE id = $1
+         UNION ALL
+         SELECT t.id FROM tickets t JOIN tree ON t.parent_ticket_id = tree.id
+       )
+       DELETE FROM notifications WHERE ticket_id IN (SELECT id FROM tree)`,
+      [id]
+    );
+
+    // Sequential deletes inside one transaction. Running these in parallel
+    // (Promise.all) caused FK races, e.g. notifications_ticket_id_fkey (500).
+    await client.query('DELETE FROM ticket_comments WHERE ticket_id = $1', [id]);
+    await client.query('DELETE FROM ticket_logs WHERE ticket_id = $1', [id]);
+    await client.query('DELETE FROM sub_ticket_departments WHERE ticket_id = $1', [id]);
+    await client.query('DELETE FROM tickets WHERE id = $1', [id]);
+
+    await client.query('COMMIT');
+  } catch (err) {
+    await client.query('ROLLBACK');
+    throw err;
+  } finally {
+    client.release();
+  }
 };
 
 exports.findUserActivity = async () => {

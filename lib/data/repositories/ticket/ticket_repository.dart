@@ -1,3 +1,5 @@
+import 'package:tasknest/presentation/analytics/models/kpi_scorecard_model.dart';
+import 'package:tasknest/presentation/analytics/models/team_analytics_model.dart';
 import 'package:tasknest/presentation/disputes/models/dispute_model.dart';
 import 'package:tasknest/presentation/notification/models/notification_model.dart';
 import 'package:tasknest/presentation/ticket/model/ticketmodel.dart';
@@ -143,6 +145,10 @@ abstract class TicketRepository {
   Future<DashboardStats> getDepartmentAnalytics(int departmentId);
 
   Future<List<dynamic>> getOrganizationAnalytics();
+
+  Future<TeamAnalytics> getTeamAnalytics();
+
+  Future<KpiScorecard> getKpiScorecard({int days = 90});
 
   Stream<TicketModel> watchTicket(int ticketId, {TicketModel? initial});
 

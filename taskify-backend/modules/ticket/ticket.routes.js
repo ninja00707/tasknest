@@ -10,6 +10,8 @@ router.use(authenticate);
 router.get('/analytics/by-department', isCeo, controller.getAnalyticsByDepartment);
 router.get('/analytics/organization', isCeo, controller.getOrganizationAnalytics);
 router.get('/analytics/department/:departmentId', isManager, controller.getDepartmentAnalytics);
+router.get('/analytics/team', isManager, controller.getTeamAnalytics);
+router.get('/analytics/kpi', isManager, controller.getKpiScorecard);
 
 // ── Stats & Departments ───────────────────────────────────────
 // Available to every authenticated user; data is scoped to the caller's

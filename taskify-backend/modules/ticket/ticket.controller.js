@@ -300,6 +300,27 @@ class TicketController {
     }
   }
 
+  async getTeamAnalytics(req, res, next) {
+    try {
+      const analytics = await ticketService.getTeamAnalytics(req.user);
+      res.json({ success: true, data: analytics });
+    } catch (err) {
+      next(err);
+    }
+  }
+
+  async getKpiScorecard(req, res, next) {
+    try {
+      const scorecard = await ticketService.getKpiScorecard(
+        req.user,
+        req.query.days
+      );
+      res.json({ success: true, data: scorecard });
+    } catch (err) {
+      next(err);
+    }
+  }
+
   async getDepartmentAnalytics(req, res, next) {
     try {
       const stats = await ticketService.getDepartmentAnalytics(req.params.departmentId, req.user);

@@ -427,12 +427,15 @@ class SubTicketProgressSection extends StatelessWidget {
                   ),
                 ),
                 if (!myDeptTask.isAssigned) ...[
-                  SmallActionBtn(
-                    icon: Icons.person_add_alt_1_rounded,
-                    onTap: () => context.read<TicketBloc>().add(
-                      SelfAssignSubDept(ticket.id, user.departmentId),
+                  // Self-assign is an employee action (matches the detail card
+                  // and the backend rule). Managers/CEO use the assign dialog.
+                  if (user.roleId == 2)
+                    SmallActionBtn(
+                      icon: Icons.person_add_alt_1_rounded,
+                      onTap: () => context.read<TicketBloc>().add(
+                        SelfAssignSubDept(ticket.id, user.departmentId),
+                      ),
                     ),
-                  ),
                   if (isManager) ...[
                     const SizedBox(width: 6),
                     SmallActionBtn(

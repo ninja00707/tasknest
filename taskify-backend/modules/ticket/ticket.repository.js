@@ -2456,6 +2456,354 @@ class TicketRepository {
   }
 
   // ── Get analytics grouped by department ──────────────────────────────────
+  // ── Team performance analytics (per-employee) ─────────────────────────────
+  // One row per active user in scope, with task counts taken from both main
+  // ticket assignments and sub-department assignments.
+  async getTeamAnalytics({
+    departmentId = null,
+    managerId = null,
+    companyId = null,
+    seeAllCompanies = false,
+  } = {}) {
+    const result = await pool.query(`
+      WITH work AS (
+        SELECT t.assigned_to_id AS user_id, t.id AS ticket_id,
+               t.status, t.priority, t.created_at, t.closed_at, t.due_date
+        FROM tickets t
+        WHERE t.assigned_to_id IS NOT NULL AND t.project_id IS NULL
+        UNION ALL
+        SELECT sd.assigned_to_id, t.id,
+               CASE sd.status
+                 WHEN 'approved' THEN 'closed'
+                 WHEN 'open' THEN 'open'
+                 ELSE 'in_progress'
+               END,
+               t.priority, sd.created_at,
+               CASE WHEN sd.status = 'approved' THEN sd.updated_at ELSE NULL END,
+               t.due_date
+        FROM sub_ticket_departments sd
+        JOIN tickets t ON t.id = sd.ticket_id
+        WHERE sd.assigned_to_id IS NOT NULL AND t.project_id IS NULL
+        UNION ALL
+        SELECT pt.assigned_to_id, pt.id,
+               CASE pt.status
+                 WHEN 'done' THEN 'closed'
+                 WHEN 'todo' THEN 'open'
+                 ELSE 'in_progress'
+               END,
+               pt.priority, pt.created_at,
+               CASE WHEN pt.status = 'done' THEN pt.updated_at ELSE NULL END,
+               pt.due_date
+        FROM project_tasks pt
+        WHERE pt.assigned_to_id IS NOT NULL
+      ),
+      created AS (
+        SELECT user_id, SUM(created_count)::int AS created_count
+        FROM (
+          SELECT created_by_id AS user_id, COUNT(*)::int AS created_count
+          FROM tickets
+          WHERE created_by_id IS NOT NULL AND project_id IS NULL
+          GROUP BY created_by_id
+          UNION ALL
+          SELECT created_by_id, COUNT(*)::int
+          FROM project_tasks
+          WHERE created_by_id IS NOT NULL
+          GROUP BY created_by_id
+        ) raw_created
+        GROUP BY user_id
+      ),
+      agg AS (
+        SELECT user_id,
+          COUNT(*)::int AS assigned_total,
+          COUNT(*) FILTER (WHERE status = 'open')::int AS open,
+          COUNT(*) FILTER (WHERE status = 'in_progress')::int AS in_progress,
+          COUNT(*) FILTER (WHERE status = 'closed')::int AS closed,
+          COUNT(*) FILTER (
+            WHERE due_date IS NOT NULL AND due_date < CURRENT_DATE AND status <> 'closed'
+          )::int AS overdue,
+          COUNT(*) FILTER (WHERE priority = 'urgent' AND status <> 'closed')::int AS urgent,
+          COUNT(*) FILTER (WHERE priority = 'high' AND status <> 'closed')::int AS high_priority,
+          COUNT(*) FILTER (
+            WHERE status = 'closed' AND (due_date IS NULL OR closed_at::date <= due_date)
+          )::int AS on_time_closed,
+          ROUND(
+            (AVG(EXTRACT(EPOCH FROM (closed_at - created_at)) / 3600.0)
+               FILTER (WHERE closed_at IS NOT NULL))::numeric,
+            1
+          ) AS avg_resolution_hours
+        FROM work
+        GROUP BY user_id
+      )
+      SELECT
+        u.id AS user_id, u.name, u.email, u.designation,
+        u.role_id, r.name AS role,
+        u.department_id,
+        COALESCE(d.name, '') AS department_name,
+        COALESCE(d.code, '') AS department_code,
+        u.reports_to,
+        COALESCE(a.assigned_total, 0) AS assigned_total,
+        COALESCE(a.open, 0) AS open,
+        COALESCE(a.in_progress, 0) AS in_progress,
+        COALESCE(a.closed, 0) AS closed,
+        COALESCE(a.overdue, 0) AS overdue,
+        COALESCE(a.urgent, 0) AS urgent,
+        COALESCE(a.high_priority, 0) AS high_priority,
+        COALESCE(a.on_time_closed, 0) AS on_time_closed,
+        COALESCE(a.avg_resolution_hours, 0) AS avg_resolution_hours,
+        COALESCE(c.created_count, 0) AS created_total
+      FROM users u
+      JOIN roles r ON r.id = u.role_id
+      LEFT JOIN departments d ON d.id = u.department_id
+      LEFT JOIN agg a ON a.user_id = u.id
+      LEFT JOIN created c ON c.user_id = u.id
+      WHERE u.is_active = TRUE
+        AND (
+          $1::int IS NULL
+          OR u.department_id = $1
+          OR u.reports_to = $2
+          OR u.id = $2
+        )
+        AND ($3::boolean OR u.company_id = $4)
+      ORDER BY COALESCE(a.assigned_total, 0) DESC, u.name ASC
+    `, [departmentId, managerId, seeAllCompanies, companyId]);
+    return result.rows;
+  }
+
+  // ── 8-week created vs closed trend for the same scope ─────────────────────
+  async getTeamTrend({
+    departmentId = null,
+    managerId = null,
+    companyId = null,
+    seeAllCompanies = false,
+    weeks = 8,
+  } = {}) {
+    const result = await pool.query(`
+      WITH vis AS (
+        SELECT u.id FROM users u
+        WHERE u.is_active = TRUE
+          AND (
+            $1::int IS NULL
+            OR u.department_id = $1
+            OR u.reports_to = $2
+            OR u.id = $2
+          )
+          AND ($3::boolean OR u.company_id = $4)
+      ),
+      weeks AS (
+        SELECT generate_series(
+          date_trunc('week', NOW()) - (($5::int - 1) * interval '1 week'),
+          date_trunc('week', NOW()),
+          interval '1 week'
+        ) AS week_start
+      ),
+      created AS (
+        SELECT week_start, SUM(c)::int AS c
+        FROM (
+          SELECT date_trunc('week', t.created_at) AS week_start, COUNT(*)::int AS c
+          FROM tickets t
+          WHERE t.project_id IS NULL AND t.assigned_to_id IN (SELECT id FROM vis)
+          GROUP BY 1
+          UNION ALL
+          SELECT date_trunc('week', pt.created_at) AS week_start, COUNT(*)::int AS c
+          FROM project_tasks pt
+          WHERE pt.assigned_to_id IN (SELECT id FROM vis)
+          GROUP BY 1
+        ) raw_created
+        GROUP BY week_start
+      ),
+      closed AS (
+        SELECT week_start, SUM(c)::int AS c
+        FROM (
+          SELECT date_trunc('week', t.closed_at) AS week_start, COUNT(*)::int AS c
+          FROM tickets t
+          WHERE t.project_id IS NULL
+            AND t.closed_at IS NOT NULL
+            AND t.assigned_to_id IN (SELECT id FROM vis)
+          GROUP BY 1
+          UNION ALL
+          SELECT date_trunc('week', pt.updated_at) AS week_start, COUNT(*)::int AS c
+          FROM project_tasks pt
+          WHERE pt.status = 'done'
+            AND pt.assigned_to_id IN (SELECT id FROM vis)
+          GROUP BY 1
+        ) raw_closed
+        GROUP BY week_start
+      )
+      SELECT to_char(w.week_start, 'YYYY-MM-DD') AS week_start,
+             COALESCE(cr.c, 0) AS created,
+             COALESCE(cl.c, 0) AS closed
+      FROM weeks w
+      LEFT JOIN created cr ON cr.week_start = w.week_start
+      LEFT JOIN closed cl ON cl.week_start = w.week_start
+      ORDER BY w.week_start ASC
+    `, [departmentId, managerId, seeAllCompanies, companyId, weeks]);
+    return result.rows;
+  }
+
+  // ── KPI scorecard (per-person, with check & balance signals) ──────────────
+  // `days` = 0 means all-time. Closed/created/dispute metrics are limited to
+  // the window; open/overdue/stale are current snapshots.
+  async getKpiScorecard({
+    departmentId = null,
+    managerId = null,
+    companyId = null,
+    seeAllCompanies = false,
+    days = 90,
+  } = {}) {
+    const result = await pool.query(`
+      WITH vis AS (
+        SELECT u.id FROM users u
+        WHERE u.is_active = TRUE
+          AND (
+            $1::int IS NULL
+            OR u.department_id = $1
+            OR u.reports_to = $2
+            OR u.id = $2
+          )
+          AND ($3::boolean OR u.company_id = $4)
+      ),
+      bounds AS (
+        SELECT CASE
+          WHEN $5::int > 0 THEN NOW() - ($5::int * INTERVAL '1 day')
+          ELSE NULL
+        END AS cutoff
+      ),
+      work AS (
+        SELECT t.assigned_to_id AS user_id, t.id AS item_id,
+               t.status, t.priority, t.created_at, t.closed_at, t.due_date,
+               COALESCE(t.reopen_count, 0) AS reopen_count
+        FROM tickets t CROSS JOIN bounds b
+        WHERE t.assigned_to_id IS NOT NULL AND t.project_id IS NULL
+          AND (t.status <> 'closed' OR b.cutoff IS NULL OR t.closed_at >= b.cutoff)
+
+        UNION ALL
+
+        SELECT sd.assigned_to_id, t.id,
+               CASE sd.status
+                 WHEN 'approved' THEN 'closed'
+                 WHEN 'open' THEN 'open'
+                 ELSE 'in_progress'
+               END,
+               t.priority, sd.created_at,
+               CASE WHEN sd.status = 'approved' THEN sd.updated_at ELSE NULL END,
+               t.due_date, 0
+        FROM sub_ticket_departments sd
+        JOIN tickets t ON t.id = sd.ticket_id
+        CROSS JOIN bounds b
+        WHERE sd.assigned_to_id IS NOT NULL AND t.project_id IS NULL
+          AND (sd.status <> 'approved' OR b.cutoff IS NULL OR sd.updated_at >= b.cutoff)
+
+        UNION ALL
+
+        SELECT pt.assigned_to_id, pt.id,
+               CASE pt.status
+                 WHEN 'done' THEN 'closed'
+                 WHEN 'todo' THEN 'open'
+                 ELSE 'in_progress'
+               END,
+               pt.priority, pt.created_at,
+               CASE WHEN pt.status = 'done' THEN pt.updated_at ELSE NULL END,
+               pt.due_date, 0
+        FROM project_tasks pt CROSS JOIN bounds b
+        WHERE pt.assigned_to_id IS NOT NULL
+          AND (pt.status <> 'done' OR b.cutoff IS NULL OR pt.updated_at >= b.cutoff)
+      ),
+      created AS (
+        SELECT user_id, SUM(c)::int AS created_count
+        FROM (
+          SELECT t.created_by_id AS user_id, COUNT(*)::int AS c
+          FROM tickets t CROSS JOIN bounds b
+          WHERE t.created_by_id IS NOT NULL AND t.project_id IS NULL
+            AND (b.cutoff IS NULL OR t.created_at >= b.cutoff)
+          GROUP BY 1
+          UNION ALL
+          SELECT pt.created_by_id, COUNT(*)::int
+          FROM project_tasks pt CROSS JOIN bounds b
+          WHERE pt.created_by_id IS NOT NULL
+            AND (b.cutoff IS NULL OR pt.created_at >= b.cutoff)
+          GROUP BY 1
+        ) raw_created
+        GROUP BY user_id
+      ),
+      disputes_against AS (
+        SELECT t.assigned_to_id AS user_id, COUNT(*)::int AS c
+        FROM ticket_disputes d
+        JOIN tickets t ON t.id = d.ticket_id
+        CROSS JOIN bounds b
+        WHERE t.assigned_to_id IS NOT NULL
+          AND (b.cutoff IS NULL OR d.created_at >= b.cutoff)
+        GROUP BY 1
+      ),
+      disputes_raised AS (
+        SELECT d.raised_by_id AS user_id, COUNT(*)::int AS c
+        FROM ticket_disputes d CROSS JOIN bounds b
+        WHERE b.cutoff IS NULL OR d.created_at >= b.cutoff
+        GROUP BY 1
+      ),
+      agg AS (
+        SELECT user_id,
+          COUNT(*)::int AS assigned_total,
+          COUNT(*) FILTER (WHERE status = 'open')::int AS open,
+          COUNT(*) FILTER (WHERE status = 'in_progress')::int AS in_progress,
+          COUNT(*) FILTER (WHERE status = 'closed')::int AS closed,
+          COUNT(*) FILTER (
+            WHERE status <> 'closed' AND due_date IS NOT NULL AND due_date < CURRENT_DATE
+          )::int AS overdue,
+          COUNT(*) FILTER (
+            WHERE status <> 'closed' AND created_at < NOW() - INTERVAL '7 days'
+          )::int AS stale,
+          COUNT(*) FILTER (WHERE status <> 'closed' AND priority = 'urgent')::int AS urgent,
+          COUNT(*) FILTER (WHERE status <> 'closed' AND priority = 'high')::int AS high_priority,
+          COUNT(*) FILTER (WHERE reopen_count > 0)::int AS reopened,
+          COUNT(*) FILTER (
+            WHERE status = 'closed' AND due_date IS NOT NULL
+          )::int AS due_dated_closed,
+          COUNT(*) FILTER (
+            WHERE status = 'closed' AND due_date IS NOT NULL AND closed_at::date <= due_date
+          )::int AS on_time_closed,
+          COALESCE(ROUND(
+            (AVG(EXTRACT(EPOCH FROM (closed_at - created_at)) / 3600.0)
+               FILTER (WHERE status = 'closed' AND closed_at IS NOT NULL))::numeric,
+            1
+          ), 0) AS avg_resolution_hours
+        FROM work
+        GROUP BY user_id
+      )
+      SELECT
+        u.id AS user_id, u.name, u.email, u.designation,
+        u.role_id, r.name AS role,
+        u.department_id,
+        COALESCE(d.name, '') AS department_name,
+        COALESCE(d.code, '') AS department_code,
+        u.reports_to,
+        COALESCE(a.assigned_total, 0) AS assigned_total,
+        COALESCE(a.open, 0) AS open,
+        COALESCE(a.in_progress, 0) AS in_progress,
+        COALESCE(a.closed, 0) AS closed,
+        COALESCE(a.overdue, 0) AS overdue,
+        COALESCE(a.stale, 0) AS stale,
+        COALESCE(a.urgent, 0) AS urgent,
+        COALESCE(a.high_priority, 0) AS high_priority,
+        COALESCE(a.reopened, 0) AS reopened,
+        COALESCE(a.due_dated_closed, 0) AS due_dated_closed,
+        COALESCE(a.on_time_closed, 0) AS on_time_closed,
+        COALESCE(a.avg_resolution_hours, 0) AS avg_resolution_hours,
+        COALESCE(c.created_count, 0) AS created_total,
+        COALESCE(da.c, 0) AS disputes_against,
+        COALESCE(dr.c, 0) AS disputes_raised
+      FROM users u
+      JOIN roles r ON r.id = u.role_id
+      LEFT JOIN departments d ON d.id = u.department_id
+      LEFT JOIN agg a ON a.user_id = u.id
+      LEFT JOIN created c ON c.user_id = u.id
+      LEFT JOIN disputes_against da ON da.user_id = u.id
+      LEFT JOIN disputes_raised dr ON dr.user_id = u.id
+      WHERE u.id IN (SELECT id FROM vis)
+      ORDER BY COALESCE(a.assigned_total, 0) DESC, u.name ASC
+    `, [departmentId, managerId, seeAllCompanies, companyId, days]);
+    return result.rows;
+  }
+
   async getAnalyticsByDepartment(user) {
     const result = await pool.query(`
       SELECT

@@ -357,7 +357,11 @@ class TicketBloc extends Bloc<TicketEvent, TicketState> {
         status: event.status,
         note: event.note,
       );
-      emit(TicketActionSuccess('Department progress updated!'));
+      await _emitActionReloaded(
+        emit,
+        event.ticketId,
+        'Department progress updated!',
+      );
     } catch (e) {
       emit(TicketActionError(_getFriendlyErrorMessage(e)));
     }
@@ -375,7 +379,11 @@ class TicketBloc extends Bloc<TicketEvent, TicketState> {
         employeeId: event.employeeId,
       );
       await _promoteParentIfOpen(event.ticketId);
-      emit(TicketActionSuccess('Department work assigned!'));
+      await _emitActionReloaded(
+        emit,
+        event.ticketId,
+        'Department work assigned!',
+      );
     } catch (e) {
       emit(TicketActionError(_getFriendlyErrorMessage(e)));
     }
@@ -389,7 +397,7 @@ class TicketBloc extends Bloc<TicketEvent, TicketState> {
     try {
       await _dataSource.selfAssignSubDept(event.ticketId, event.departmentId);
       await _promoteParentIfOpen(event.ticketId);
-      emit(TicketActionSuccess('Task self-assigned!'));
+      await _emitActionReloaded(emit, event.ticketId, 'Task self-assigned!');
     } catch (e) {
       emit(TicketActionError(_getFriendlyErrorMessage(e)));
     }
@@ -404,6 +412,24 @@ class TicketBloc extends Bloc<TicketEvent, TicketState> {
     } catch (_) {}
   }
 
+  /// Emit the success snackbar, then reload the ticket so the actor's UI
+  /// reflects the change immediately. The backend intentionally excludes the
+  /// acting user from realtime fan-out, so without this the actor must refresh.
+  Future<void> _emitActionReloaded(
+    Emitter<TicketState> emit,
+    int ticketId,
+    String message,
+  ) async {
+    emit(TicketActionSuccess(message));
+    try {
+      final updated = await _dataSource.getTicket(ticketId);
+      _lastLoadedTicket = updated;
+      emit(TicketDetailLoaded(updated));
+    } catch (_) {
+      // Keep the success state; realtime/refresh will reconcile later.
+    }
+  }
+
   Future<void> _onReopenSubDept(
     ReopenSubDept event,
     Emitter<TicketState> emit,
@@ -411,7 +437,11 @@ class TicketBloc extends Bloc<TicketEvent, TicketState> {
     emit(TicketActionInProgress());
     try {
       await _dataSource.reopenSubDept(event.ticketId, event.departmentId);
-      emit(TicketActionSuccess('Department task reopened!'));
+      await _emitActionReloaded(
+        emit,
+        event.ticketId,
+        'Department task reopened!',
+      );
     } catch (e) {
       emit(TicketActionError(_getFriendlyErrorMessage(e)));
     }
@@ -424,7 +454,7 @@ class TicketBloc extends Bloc<TicketEvent, TicketState> {
     emit(TicketActionInProgress());
     try {
       await _dataSource.completeSubTicket(event.ticketId);
-      emit(TicketActionSuccess('Sub-ticket done!'));
+      await _emitActionReloaded(emit, event.ticketId, 'Sub-ticket done!');
     } catch (e) {
       emit(TicketActionError(_getFriendlyErrorMessage(e)));
     }

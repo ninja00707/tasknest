@@ -1,4 +1,6 @@
 import 'package:tasknest/core/constant/api_client.dart';
+import 'package:tasknest/presentation/analytics/models/kpi_scorecard_model.dart';
+import 'package:tasknest/presentation/analytics/models/team_analytics_model.dart';
 import 'package:tasknest/presentation/disputes/models/dispute_model.dart';
 import 'package:tasknest/presentation/ticket/model/ticketmodel.dart';
 import 'package:injectable/injectable.dart';
@@ -341,6 +343,49 @@ class TicketRemoteDataSource {
       'tickets/analytics/organization',
     ); // Changed endpoint to be more specific
     return res['data'] ?? [];
+  }
+
+  /// Per-person performance for the manager/CEO dashboard.
+  Future<TeamAnalytics> getTeamAnalytics() async {
+    final res = await _api.get('tickets/analytics/team');
+    final data = res['data'];
+    if (data is Map) {
+      return TeamAnalytics.fromJson(Map<String, dynamic>.from(data));
+    }
+    return const TeamAnalytics(
+      generatedAt: null,
+      scope: TeamScope(orgWide: false),
+      totals: TeamTotals(
+        people: 0,
+        assigned: 0,
+        open: 0,
+        inProgress: 0,
+        closed: 0,
+        overdue: 0,
+        urgent: 0,
+        highPriority: 0,
+        created: 0,
+        avgResolutionHours: 0,
+      ),
+      people: [],
+      trend: [],
+    );
+  }
+
+  /// Per-person KPI scorecard for managers, CEO and directors.
+  ///
+  /// [days] accepts 30, 90, 365 or 0 (all-time). Closed/created/dispute metrics
+  /// are limited to the window; open/overdue/stale are current snapshots.
+  Future<KpiScorecard> getKpiScorecard({int days = 90}) async {
+    final res = await _api.get(
+      'tickets/analytics/kpi',
+      queryParams: {'days': '$days'},
+    );
+    final data = res['data'];
+    if (data is Map) {
+      return KpiScorecard.fromJson(Map<String, dynamic>.from(data));
+    }
+    return KpiScorecard.empty();
   }
 
   Future<TicketModel> createSubTicket({

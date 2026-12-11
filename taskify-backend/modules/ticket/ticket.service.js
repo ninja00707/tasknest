@@ -1174,6 +1174,506 @@ return updated;
   return await ticketRepo.getTicketLogs(ticketId);
 }
 
+  async getTeamAnalytics(user) {
+    // CEO/developer get the whole organisation; managers get their own
+    // department plus everyone who reports directly to them. A manager's
+    // see_all_companies flag only widens company visibility, it must not
+    // replace the department scope.
+    const roleWide = ['ceo', 'developer'].includes(user.role);
+    const departmentId = roleWide ? null : (user.department_id ?? null);
+    const managerId = roleWide ? null : user.id;
+    const scope = {
+      departmentId,
+      managerId,
+      companyId: user.company_id,
+      seeAllCompanies: roleWide || !!user.see_all_companies,
+    };
+
+    const [people, trend] = await Promise.all([
+      ticketRepo.getTeamAnalytics(scope),
+      ticketRepo.getTeamTrend({ ...scope, weeks: 8 }),
+    ]);
+
+    const totals = people.reduce((acc, p) => {
+      acc.people += 1;
+      acc.assigned += Number(p.assigned_total) || 0;
+      acc.open += Number(p.open) || 0;
+      acc.inProgress += Number(p.in_progress) || 0;
+      acc.closed += Number(p.closed) || 0;
+      acc.overdue += Number(p.overdue) || 0;
+      acc.urgent += Number(p.urgent) || 0;
+      acc.highPriority += Number(p.high_priority) || 0;
+      acc.created += Number(p.created_total) || 0;
+      return acc;
+    }, {
+      people: 0, assigned: 0, open: 0, inProgress: 0,
+      closed: 0, overdue: 0, urgent: 0, highPriority: 0, created: 0,
+    });
+
+    const withResolution = people.filter((p) => Number(p.avg_resolution_hours) > 0);
+    totals.avgResolutionHours = withResolution.length
+      ? Math.round(
+          (withResolution.reduce((s, p) => s + Number(p.avg_resolution_hours), 0) /
+            withResolution.length) * 10
+        ) / 10
+      : 0;
+
+    return {
+      generatedAt: new Date().toISOString(),
+      scope: { orgWide: roleWide, departmentId },
+      totals,
+      people,
+      trend,
+    };
+  }
+
+  async getKpiScorecard(user, days = 90) {
+    const allowed = [30, 90, 365, 0];
+    const windowDays = allowed.includes(Number(days)) ? Number(days) : 90;
+
+    const roleWide = ['ceo', 'developer'].includes(user.role);
+    const scope = {
+      departmentId: roleWide ? null : (user.department_id ?? null),
+      managerId: roleWide ? null : user.id,
+      companyId: user.company_id,
+      seeAllCompanies: roleWide || !!user.see_all_companies,
+      days: windowDays,
+    };
+
+    const rows = await ticketRepo.getKpiScorecard(scope);
+
+    const weights = {
+      delivery: 0.35,
+      onTime: 0.25,
+      speed: 0.15,
+      quality: 0.15,
+      balance: 0.1,
+    };
+
+    const num = (v) => Number(v) || 0;
+    const clamp = (v, lo, hi) => Math.min(hi, Math.max(lo, v));
+    const rate = (a, b) => (b > 0 ? a / b : 0);
+    const round1 = (v) => Math.round(v * 10) / 10;
+    const round2 = (v) => Math.round(v * 100) / 100;
+    const sum = (list, pick) => list.reduce((acc, item) => acc + pick(item), 0);
+
+    let people = rows.map((r) => ({
+      userId: num(r.user_id),
+      name: r.name || 'Unknown',
+      email: r.email || '',
+      designation: r.designation || '',
+      roleId: num(r.role_id),
+      role: r.role || '',
+      departmentId: num(r.department_id),
+      departmentName: r.department_name || '',
+      departmentCode: r.department_code || '',
+      reportsTo: r.reports_to == null ? null : num(r.reports_to),
+      assignedTotal: num(r.assigned_total),
+      open: num(r.open),
+      inProgress: num(r.in_progress),
+      closed: num(r.closed),
+      overdue: num(r.overdue),
+      stale: num(r.stale),
+      urgent: num(r.urgent),
+      highPriority: num(r.high_priority),
+      reopened: num(r.reopened),
+      dueDatedClosed: num(r.due_dated_closed),
+      onTimeClosed: num(r.on_time_closed),
+      avgResolutionHours: num(r.avg_resolution_hours),
+      createdTotal: num(r.created_total),
+      disputesAgainst: num(r.disputes_against),
+      disputesRaised: num(r.disputes_raised),
+    }));
+
+    const withWork = people.filter((p) => p.assignedTotal > 0);
+    const totalAssigned = sum(withWork, (p) => p.assignedTotal);
+    const totalClosed = sum(withWork, (p) => p.closed);
+    const totalDueDatedClosed = sum(withWork, (p) => p.dueDatedClosed);
+    const totalOnTime = sum(withWork, (p) => p.onTimeClosed);
+    const totalReopened = sum(withWork, (p) => p.reopened);
+    const totalDisputesAgainst = sum(people, (p) => p.disputesAgainst);
+    const totalDisputesRaised = sum(people, (p) => p.disputesRaised);
+    const totalOverdue = sum(people, (p) => p.overdue);
+    const totalStale = sum(people, (p) => p.stale);
+    const totalOpen = sum(people, (p) => p.open);
+    const totalInProgress = sum(people, (p) => p.inProgress);
+    const totalCreated = sum(people, (p) => p.createdTotal);
+
+    const closedForResolution = withWork.filter(
+      (p) => p.avgResolutionHours > 0 && p.closed > 0
+    );
+    const resolutionWeight = sum(closedForResolution, (p) => p.closed);
+    const avgResolutionHours = resolutionWeight
+      ? round1(
+          sum(
+            closedForResolution,
+            (p) => p.avgResolutionHours * p.closed
+          ) / resolutionWeight
+        )
+      : 0;
+    const avgAssigned = withWork.length
+      ? totalAssigned / withWork.length
+      : 0;
+
+    const benchmarks = {
+      avgAssigned: round1(avgAssigned),
+      avgResolutionHours,
+      completionRate: round2(rate(totalClosed, totalAssigned)),
+      onTimeRate:
+        totalDueDatedClosed > 0
+          ? round2(rate(totalOnTime, totalDueDatedClosed))
+          : null,
+      reopenRate: round2(rate(totalReopened, Math.max(totalAssigned, 1))),
+      disputeRate: round2(rate(totalDisputesAgainst, Math.max(totalClosed, 1))),
+    };
+
+    const gradeFor = (score) => {
+      if (score >= 85) return 'Excellent';
+      if (score >= 70) return 'Good';
+      if (score >= 55) return 'Fair';
+      if (score >= 40) return 'Needs attention';
+      return 'At risk';
+    };
+
+    const MIN_RANK_SAMPLE = 3;
+    const RISK_CODES = ['overdue', 'disputed', 'backlog', 'low_on_time'];
+    const confidenceFor = (closed) => {
+      if (closed >= 10) return 'high';
+      if (closed >= 5) return 'medium';
+      if (closed >= 1) return 'low';
+      return 'none';
+    };
+
+    const scored = [];
+    people = people.map((p) => {
+      const completionRate = rate(p.closed, p.assignedTotal);
+      const onTimeRate =
+        p.dueDatedClosed > 0
+          ? rate(p.onTimeClosed, p.dueDatedClosed)
+          : null;
+      const reopenRate = rate(p.reopened, Math.max(p.assignedTotal, 1));
+      const disputeRate = rate(p.disputesAgainst, Math.max(p.closed, 1));
+      const loadRatio =
+        avgAssigned > 0 ? p.assignedTotal / avgAssigned : p.assignedTotal > 0 ? 1 : 0;
+
+      let score = null;
+      let grade = 'No assigned work';
+      let components = null;
+
+      if (p.assignedTotal > 0) {
+        const delivery = completionRate;
+        const onTime = onTimeRate != null ? onTimeRate : 0.5;
+        const speed =
+          p.avgResolutionHours > 0 && avgResolutionHours > 0
+            ? Math.min(1, avgResolutionHours / p.avgResolutionHours)
+            : 0.5;
+        const quality = clamp(
+          1 - reopenRate * 0.7 - disputeRate * 0.8,
+          0,
+          1
+        );
+
+        let balance;
+        if (loadRatio >= 0.7 && loadRatio <= 1.3) {
+          balance = 1;
+        } else if (loadRatio > 1.3) {
+          balance = Math.max(0.25, 1 - (loadRatio - 1.3) * 0.45);
+        } else {
+          balance = Math.max(0.5, 0.5 + (loadRatio / 0.7) * 0.5);
+        }
+
+        const composite =
+          weights.delivery * delivery +
+          weights.onTime * onTime +
+          weights.speed * speed +
+          weights.quality * quality +
+          weights.balance * balance;
+
+        score = Math.round(composite * 100);
+        grade = gradeFor(score);
+        components = {
+          delivery: Math.round(delivery * 100),
+          onTime: Math.round(onTime * 100),
+          speed: Math.round(speed * 100),
+          quality: Math.round(quality * 100),
+          balance: Math.round(balance * 100),
+        };
+      }
+
+      const flags = [];
+      if (p.assignedTotal === 0) {
+        flags.push({
+          code: 'no_work',
+          label: 'No assigned work',
+          severity: 'info',
+        });
+      }
+      if (p.overdue > 0) {
+        flags.push({
+          code: 'overdue',
+          label: `${p.overdue} overdue`,
+          severity: 'high',
+        });
+      }
+      if (p.stale > 0) {
+        flags.push({
+          code: 'stale',
+          label: `${p.stale} stale >7d`,
+          severity: 'medium',
+        });
+      }
+      if (p.reopened > 0) {
+        flags.push({
+          code: 'reopened',
+          label: `${p.reopened} reopened`,
+          severity: 'medium',
+        });
+      }
+      if (p.disputesAgainst > 0) {
+        flags.push({
+          code: 'disputed',
+          label: `${p.disputesAgainst} disputed`,
+          severity: 'high',
+        });
+      }
+      if (p.assignedTotal > 0 && loadRatio > 1.4) {
+        flags.push({
+          code: 'overloaded',
+          label: 'Overloaded load',
+          severity: 'medium',
+        });
+      }
+      if (
+        p.assignedTotal > 0 &&
+        avgAssigned >= 3 &&
+        loadRatio < 0.5
+      ) {
+        flags.push({
+          code: 'low_load',
+          label: 'Low load',
+          severity: 'info',
+        });
+      }
+      if (p.dueDatedClosed >= 3 && onTimeRate != null && onTimeRate < 0.6) {
+        flags.push({
+          code: 'low_on_time',
+          label: 'Low on-time',
+          severity: 'medium',
+        });
+      }
+      if (p.assignedTotal >= 5 && completionRate < 0.5) {
+        flags.push({
+          code: 'backlog',
+          label: 'Backlog',
+          severity: 'medium',
+        });
+      }
+
+      const riskFlags = flags.filter((f) => RISK_CODES.includes(f.code));
+      const isRanked = score !== null && p.assignedTotal >= MIN_RANK_SAMPLE;
+      const person = {
+        ...p,
+        completionRate: round2(completionRate),
+        onTimeRate: onTimeRate == null ? null : round2(onTimeRate),
+        reopenRate: round2(reopenRate),
+        disputeRate: round2(disputeRate),
+        loadRatio: round2(loadRatio),
+        score,
+        grade,
+        components,
+        flags,
+        confidence: confidenceFor(p.closed),
+        atRisk: riskFlags.length > 0,
+        rankable: isRanked,
+        rank: null,
+        isScored: score !== null,
+        isRanked,
+      };
+      if (person.isRanked) scored.push(person);
+      return person;
+    });
+
+    scored.sort((a, b) => b.score - a.score || a.name.localeCompare(b.name));
+    scored.forEach((p, index) => {
+      p.rank = index + 1;
+    });
+
+    // Department roll-up (same people, grouped by department).
+    const deptMap = new Map();
+    for (const p of people) {
+      const key = p.departmentId || 0;
+      if (!deptMap.has(key)) {
+        deptMap.set(key, {
+          departmentId: p.departmentId,
+          departmentName: p.departmentName || 'Unassigned',
+          departmentCode: p.departmentCode || '',
+          people: 0,
+          scored: 0,
+          assigned: 0,
+          open: 0,
+          closed: 0,
+          onTimeClosed: 0,
+          dueDatedClosed: 0,
+          overdue: 0,
+          reopened: 0,
+          disputes: 0,
+          scored: 0,
+          ranked: 0,
+          scoreSum: 0,
+        });
+      }
+      const d = deptMap.get(key);
+      d.people += 1;
+      d.assigned += p.assignedTotal;
+      d.open += p.open;
+      d.closed += p.closed;
+      d.onTimeClosed += p.onTimeClosed;
+      d.dueDatedClosed += p.dueDatedClosed;
+      d.overdue += p.overdue;
+      d.reopened += p.reopened;
+      d.disputes += p.disputesAgainst;
+      if (p.isScored) {
+        d.scored += 1;
+      }
+      if (p.isRanked) {
+        d.ranked += 1;
+        d.scoreSum += p.score;
+      }
+    }
+    const departments = [...deptMap.values()]
+      .map((d) => ({
+        departmentId: d.departmentId,
+        departmentName: d.departmentName,
+        departmentCode: d.departmentCode,
+        people: d.people,
+        scoredPeople: d.scored,
+        rankedPeople: d.ranked,
+        assigned: d.assigned,
+        open: d.open,
+        closed: d.closed,
+        overdue: d.overdue,
+        reopened: d.reopened,
+        disputes: d.disputes,
+        completionRate: round2(rate(d.closed, d.assigned)),
+        onTimeRate:
+          d.dueDatedClosed > 0
+            ? round2(rate(d.onTimeClosed, d.dueDatedClosed))
+            : null,
+        score: d.ranked ? Math.round(d.scoreSum / d.ranked) : null,
+      }))
+      .sort((a, b) => (b.score ?? -1) - (a.score ?? -1));
+
+    const totals = {
+      people: people.length,
+      scoredPeople: people.filter((p) => p.isScored).length,
+      rankedPeople: scored.length,
+      assigned: totalAssigned,
+      open: totalOpen,
+      inProgress: totalInProgress,
+      closed: totalClosed,
+      dueDatedClosed: totalDueDatedClosed,
+      overdue: totalOverdue,
+      stale: totalStale,
+      reopened: totalReopened,
+      disputesAgainst: totalDisputesAgainst,
+      disputesRaised: totalDisputesRaised,
+      created: totalCreated,
+      completionRate: round2(rate(totalClosed, totalAssigned)),
+      onTimeRate:
+        totalDueDatedClosed > 0
+          ? round2(rate(totalOnTime, totalDueDatedClosed))
+          : null,
+      reopenRate: round2(rate(totalReopened, Math.max(totalAssigned, 1))),
+      disputeRate: round2(
+        rate(totalDisputesAgainst, Math.max(totalClosed, 1))
+      ),
+      avgResolutionHours,
+      avgScore: scored.length
+        ? Math.round(sum(scored, (p) => p.score) / scored.length)
+        : 0,
+    };
+
+    const highlight = (p, detail) => ({
+      userId: p.userId,
+      name: p.name,
+      score: p.score,
+      grade: p.grade,
+      detail,
+      flags: p.flags.map((f) => f.code),
+    });
+
+    const topPerformers = scored.slice(0, 5).map((p) =>
+      highlight(
+        p,
+        `${p.closed} closed · ${Math.round(p.completionRate * 100)}% completion`
+      )
+    );
+    const needsAttention = scored
+      .filter((p) => p.atRisk)
+      .sort((a, b) => (a.score ?? 0) - (b.score ?? 0))
+      .slice(0, 8)
+      .map((p) => {
+        const labels = p.flags
+          .filter((f) => RISK_CODES.includes(f.code))
+          .map((f) => f.label)
+          .join(' · ');
+        return highlight(p, labels || `score ${p.score}`);
+      });
+    const overloaded = people
+      .filter((p) => p.assignedTotal > 0 && p.loadRatio > 1.4)
+      .sort((a, b) => b.loadRatio - a.loadRatio)
+      .slice(0, 8)
+      .map((p) =>
+        highlight(
+          p,
+          `${p.assignedTotal} items · ${p.loadRatio.toFixed(1)}x average`
+        )
+      );
+    const underutilized = people
+      .filter(
+        (p) =>
+          p.assignedTotal > 0 &&
+          avgAssigned >= 3 &&
+          p.loadRatio < 0.5
+      )
+      .sort((a, b) => a.loadRatio - b.loadRatio)
+      .slice(0, 8)
+      .map((p) =>
+        highlight(
+          p,
+          `${p.assignedTotal} items · ${p.loadRatio.toFixed(1)}x average`
+        )
+      );
+    const disputed = people
+      .filter((p) => p.disputesAgainst > 0)
+      .sort((a, b) => b.disputesAgainst - a.disputesAgainst)
+      .slice(0, 8)
+      .map((p) =>
+        highlight(
+          p,
+          `${p.disputesAgainst} disputes against · ${p.disputesRaised} raised`
+        )
+      );
+
+    return {
+      generatedAt: new Date().toISOString(),
+      periodDays: windowDays,
+      scope: { orgWide: roleWide, departmentId: scope.departmentId },
+      weights,
+      benchmarks,
+      totals,
+      people,
+      departments,
+      checkBalance: {
+        topPerformers,
+        needsAttention,
+        overloaded,
+        underutilized,
+        disputed,
+      },
+    };
+  }
+
   async getAnalyticsByDepartment(user) {
   return await ticketRepo.getAnalyticsByDepartment(user);
 }
